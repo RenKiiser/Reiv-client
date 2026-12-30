@@ -444,9 +444,10 @@ void CMenus::DrawEmojiIcon(const CUIRect &Rect, const char *pEmoji, float Alpha)
 
 void CMenus::LoadMessengerPersistence()
 {
+	m_MessengerUnreadCache.clear();
+	m_MessengerUnreadCacheDirty = true;
 	if(!Storage() || m_MessengerAccount.empty())
 		return;
-	m_MessengerUnreadCache.clear();
 	const std::string UnreadPath = "rise-messenger-unread-" + m_MessengerAccount + ".txt";
 	if(IOHANDLE File = Storage()->OpenFile(UnreadPath.c_str(), IOFLAG_READ, IStorage::TYPE_SAVE))
 	{
@@ -510,21 +511,32 @@ void CMenus::LoadMessengerPersistence()
 	}
 }
 
-void CMenus::SaveMessengerUnreadCache() const
+void CMenus::SaveMessengerUnreadCache()
 {
 	if(!Storage() || m_MessengerAccount.empty())
 		return;
-	std::string Out;
+	std::unordered_map<std::string, int64_t> Unread;
 	for(const auto &Conv : m_vMessengerConversations)
 	{
 		if(Conv.m_Unread > 0)
-			Out += Conv.m_Id + "=" + std::to_string(Conv.m_Unread) + "\n";
+			Unread[Conv.m_Id] = Conv.m_Unread;
 	}
+	if(Unread != m_MessengerUnreadCache)
+	{
+		m_MessengerUnreadCache = std::move(Unread);
+		m_MessengerUnreadCacheDirty = true;
+	}
+	if(!m_MessengerUnreadCacheDirty)
+		return;
+	std::string Out;
+	for(const auto &[Peer, Count] : m_MessengerUnreadCache)
+		Out += Peer + "=" + std::to_string(Count) + "\n";
 	const std::string Path = "rise-messenger-unread-" + m_MessengerAccount + ".txt";
 	if(IOHANDLE File = Storage()->OpenFile(Path.c_str(), IOFLAG_WRITE, IStorage::TYPE_SAVE))
 	{
-		io_write(File, Out.data(), Out.size());
-		io_close(File);
+		const bool Written = io_write(File, Out.data(), Out.size()) == Out.size();
+		const bool Closed = io_close(File) == 0;
+		m_MessengerUnreadCacheDirty = !Written || !Closed;
 	}
 }
 
@@ -950,6 +962,7 @@ void CMenus::TickReivMessenger()
 			std::string DeliveryIds;
 			if(List.type == json_array)
 			{
+				vList.reserve(std::min(100u, List.u.array.length));
 				for(unsigned Index = 0; Index < std::min(100u, List.u.array.length); ++Index)
 				{
 					const auto &Row = List[Index];
@@ -963,7 +976,9 @@ void CMenus::TickReivMessenger()
 					Conv.m_Name = Text(Row["nickname"]);
 					Conv.m_Body = Text(Row["body"]);
 					Conv.m_Kind = Text(Row["kind"]);
-					Conv.m_CreatedAt = Text(Row["created_at"]);
+					char aTime[16], aDate[16];
+					FormatTimestamp(Text(Row["created_at"]), aTime, sizeof(aTime), aDate, sizeof(aDate));
+					Conv.m_Time = aTime;
 					Conv.m_Newest = Number(Row["newest"]);
 					Conv.m_Unread = Number(Row["unread"]);
 					Conv.m_Online = Yes(Row["online"]);
@@ -996,6 +1011,8 @@ void CMenus::TickReivMessenger()
 					}
 				}
 			}
+			// Conversation order only changes when a new list arrives.
+			std::sort(vList.begin(), vList.end(), [](const auto &A, const auto &B) { return A.m_Newest > B.m_Newest; });
 			m_vMessengerConversations.swap(vList);
 			SaveMessengerUnreadCache();
 			if(!DeliveryIds.empty() && !m_pMessengerDelivery && Now >= m_MessengerPauseUntil)
@@ -1881,11 +1898,10 @@ void CMenus::RenderReivMessenger(CUIRect View)
 		std::string m_ActualName;
 	};
 	std::vector<SDialogItem> vDialogs;
+	vDialogs.reserve(1 + m_vMessengerConversations.size());
 	vDialogs.push_back({"global", Localize("Reiv global chat"), Localize("Public Reiv channel"), "", "", 0, 0, 0, 0, true, false, true});
 
-	std::vector<SMessengerConversation> vSorted = m_vMessengerConversations;
-	std::sort(vSorted.begin(), vSorted.end(), [](const auto &A, const auto &B) { return A.m_Newest > B.m_Newest; });
-	for(const auto &Conv : vSorted)
+	for(const auto &Conv : m_vMessengerConversations)
 	{
 		SDialogItem Item;
 		Item.m_Id = Conv.m_Id;
@@ -1899,9 +1915,7 @@ void CMenus::RenderReivMessenger(CUIRect View)
 			Item.m_Preview = Localize("Server invite");
 		else
 			Item.m_Preview = Conv.m_Body;
-		char aTime[16], aDate[16];
-		FormatTimestamp(Conv.m_CreatedAt, aTime, sizeof(aTime), aDate, sizeof(aDate));
-		Item.m_Time = aTime;
+		Item.m_Time = Conv.m_Time;
 		Item.m_Unread = Conv.m_Unread;
 		Item.m_Newest = Conv.m_Newest;
 		Item.m_Online = Conv.m_Online;
@@ -1925,7 +1939,7 @@ void CMenus::RenderReivMessenger(CUIRect View)
 	}
 	for(const auto &Friend : Sync.SocialPlayers())
 	{
-		if(Friend.m_Relation == "friend" && std::none_of(vSorted.begin(), vSorted.end(), [&](const auto &C) { return C.m_Id == Friend.m_Id; }))
+		if(Friend.m_Relation == "friend" && std::none_of(m_vMessengerConversations.begin(), m_vMessengerConversations.end(), [&](const auto &C) { return C.m_Id == Friend.m_Id; }))
 		{
 			SDialogItem Item;
 			Item.m_Id = Friend.m_Id;
