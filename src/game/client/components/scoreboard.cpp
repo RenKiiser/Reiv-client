@@ -32,32 +32,37 @@
 
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace
 {
-	struct CImportedWarEntry
+	struct CWarKeyHash
 	{
-		std::string m_Group;
-		std::string m_Name;
-		std::string m_Clan;
-		std::string m_Reason;
+		using is_transparent = void;
+		size_t operator()(std::string_view Key) const
+		{
+			return std::hash<std::string_view>{}(Key);
+		}
 	};
 
+	using CWarMatchIndex = std::unordered_map<std::string, std::string, CWarKeyHash, std::equal_to<>>;
 }
+
 std::optional<ColorRGBA> ReivWar::Color(IStorage *pStorage, const char *pName, const char *pClan)
 {
-	static std::string s_LastReivList;
-	static std::vector<CImportedWarEntry> s_vEntries;
+	static uint64_t s_LastRevision = 0;
+	static CWarMatchIndex s_NameGroups;
+	static CWarMatchIndex s_ClanGroups;
 	static std::unordered_map<std::string, ColorRGBA> s_GroupColors;
-	const auto &List = Data(pStorage);
-	if(s_LastReivList != List)
+	const auto &State = ListState(pStorage);
+	if(s_LastRevision != State.m_Revision)
 	{
-		s_LastReivList = List;
-		s_vEntries.clear();
+		s_NameGroups.clear();
+		s_ClanGroups.clear();
 		s_GroupColors.clear();
-		std::istringstream Lines(s_LastReivList);
+		std::istringstream Lines(State.m_Data);
 		std::string Line;
 		while(std::getline(Lines, Line))
 		{
@@ -74,27 +79,28 @@ std::optional<ColorRGBA> ReivWar::Color(IStorage *pStorage, const char *pName, c
 			}
 			else if(Command == "add_war_entry")
 			{
-				CImportedWarEntry Entry;
-				if((Fields >> std::quoted(Entry.m_Group) >> std::quoted(Entry.m_Name) >> std::quoted(Entry.m_Clan) >> std::quoted(Entry.m_Reason)) &&
-					(!Entry.m_Name.empty() || !Entry.m_Clan.empty()))
-					s_vEntries.push_back(std::move(Entry));
+				std::string Group, Name, Clan, Reason;
+				if(Fields >> std::quoted(Group) >> std::quoted(Name) >> std::quoted(Clan) >> std::quoted(Reason))
+				{
+					// Preserve original priority: first exact name wins, otherwise
+					// last exact clan wins, even if its group has no color.
+					if(!Name.empty())
+						s_NameGroups.try_emplace(std::move(Name), Group);
+					if(!Clan.empty())
+						s_ClanGroups.insert_or_assign(std::move(Clan), std::move(Group));
+				}
 			}
 		}
+		s_LastRevision = State.m_Revision;
 	}
-	const CImportedWarEntry *pMatch = nullptr;
-	for(const auto &Entry : s_vEntries)
+	const std::string *pGroup = nullptr;
+	if(const auto Name = s_NameGroups.find(pName); Name != s_NameGroups.end())
+		pGroup = &Name->second;
+	else if(const auto Clan = s_ClanGroups.find(pClan); Clan != s_ClanGroups.end())
+		pGroup = &Clan->second;
+	if(pGroup)
 	{
-		if(!Entry.m_Name.empty() && Entry.m_Name == pName)
-		{
-			pMatch = &Entry;
-			break;
-		}
-		if(!Entry.m_Clan.empty() && Entry.m_Clan == pClan)
-			pMatch = &Entry;
-	}
-	if(pMatch)
-	{
-		const auto Group = s_GroupColors.find(pMatch->m_Group);
+		const auto Group = s_GroupColors.find(*pGroup);
 		if(Group != s_GroupColors.end())
 			return Group->second;
 	}
