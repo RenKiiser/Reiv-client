@@ -163,7 +163,13 @@ void CMapRenderer::Render(const CRenderLayerParams &Params)
 	for(auto &pRenderLayer : m_vpRenderLayers)
 	{
 		if(pRenderLayer->IsGroup())
+		{
+			// Group DoRender sets the clipping region, so only call it once.
 			DoRenderGroup = pRenderLayer->DoRender(Params);
+			if(DoRenderGroup)
+				pRenderLayer->Render(Params);
+			continue;
+		}
 
 		if(!DoRenderGroup)
 			continue;
