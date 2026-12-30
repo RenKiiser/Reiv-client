@@ -9,6 +9,7 @@
 #include <engine/shared/config.h>
 #include <engine/storage.h>
 
+#include <cstdint>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -31,9 +32,17 @@ namespace ReivWar
 		return Data;
 	}
 
-	inline std::string &Data(IStorage *pStorage)
+	struct CListState
 	{
-		static std::string s_Data = [pStorage] {
+		std::string m_Data;
+		uint64_t m_Revision;
+	};
+
+	// Save is the only writer; consumers use the revision instead of
+	// comparing the complete list every time they look up a player.
+	inline CListState &ListState(IStorage *pStorage)
+	{
+		static CListState s_State{[pStorage] {
 			std::string Loaded = Read(pStorage, FILE_NAME, IStorage::TYPE_SAVE);
 			if(Loaded.starts_with("# Rise war list\n"))
 				return Loaded;
@@ -60,8 +69,13 @@ namespace ReivWar
 					return Loaded;
 			}
 			return std::string{};
-		}();
-		return s_Data;
+		}(), 1};
+		return s_State;
+	}
+
+	inline const std::string &Data(IStorage *pStorage)
+	{
+		return ListState(pStorage).m_Data;
 	}
 
 	inline bool Save(IStorage *pStorage, const std::string &Text)
@@ -75,7 +89,9 @@ namespace ReivWar
 		const bool Closed = io_close(File) == 0;
 		if(!Written || !Closed || !pStorage->RenameFile(pTemp, FILE_NAME, IStorage::TYPE_SAVE))
 			return false;
-		Data(pStorage) = std::move(Contents);
+		auto &State = ListState(pStorage);
+		State.m_Data = std::move(Contents);
+		++State.m_Revision;
 		return true;
 	}
 
