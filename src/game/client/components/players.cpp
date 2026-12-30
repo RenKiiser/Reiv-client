@@ -32,6 +32,7 @@
 #include <game/localization.h>
 #include <game/mapitems.h>
 
+#include <array>
 #include <optional>
 
 static float CalculateHandAngle(vec2 Dir, float AngleOffset)
@@ -697,23 +698,35 @@ void CPlayers::RenderHookTimer(int ClientId, vec2 Position)
 	else
 	{
 		constexpr int Segments = 32;
+		// Fixed segment boundaries never change. Only the last partial
+		// segment of the progress overlay needs trigonometry each frame.
+		static const auto s_aDirections = [] {
+			std::array<vec2, Segments + 1> aDirections;
+			for(int Index = 0; Index <= Segments; ++Index)
+				aDirections[Index] = direction(2.0f * pi * (Index / static_cast<float>(Segments)) - pi / 2.0f);
+			return aDirections;
+		}();
+		const float Outer = 22.0f * Scale;
+		const float Inner = 19.0f * Scale;
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
 		for(int Index = 0; Index < Segments; ++Index)
 		{
 			const float Start = Index / static_cast<float>(Segments);
 			const float End = (Index + 1) / static_cast<float>(Segments);
-			const vec2 A = direction(2.0f * pi * Start - pi / 2.0f);
-			const auto DrawArc = [&](float Stop, ColorRGBA Tint) {
-				const vec2 B = direction(2.0f * pi * Stop - pi / 2.0f);
-				const IGraphics::CFreeformItem Arc(Position + A * (22.0f * Scale), Position + B * (22.0f * Scale),
-					Position + A * (19.0f * Scale), Position + B * (19.0f * Scale));
+			const vec2 A = s_aDirections[Index];
+			const auto DrawArc = [&](vec2 B, ColorRGBA Tint) {
+				const IGraphics::CFreeformItem Arc(Position + A * Outer, Position + B * Outer,
+					Position + A * Inner, Position + B * Inner);
 				Graphics()->SetColor(Tint);
 				Graphics()->QuadsDrawFreeform(&Arc, 1);
 			};
-			DrawArc(End, ColorRGBA(0.06f, 0.08f, 0.14f, 0.72f));
+			DrawArc(s_aDirections[Index + 1], ColorRGBA(0.06f, 0.08f, 0.14f, 0.72f));
 			if(Start < Fraction)
-				DrawArc(std::min(End, Fraction), Color);
+			{
+				const vec2 B = Fraction >= End ? s_aDirections[Index + 1] : direction(2.0f * pi * Fraction - pi / 2.0f);
+				DrawArc(B, Color);
+			}
 		}
 		Graphics()->QuadsEnd();
 	}
@@ -747,18 +760,37 @@ void CPlayers::RenderFreezeTimer(int ClientId, vec2 Position, float Alpha, float
 	if(Mode == 1 || Mode == 4)
 	{
 		constexpr int Segments = 36;
+		// Preserve the original arithmetic at both ends (which can round
+		// differently) while caching all fixed unit vectors.
+		static const auto s_aStarts = [] {
+			std::array<vec2, Segments> aStarts;
+			for(int Segment = 0; Segment < Segments; ++Segment)
+				aStarts[Segment] = direction(2.0f * pi * Segment / Segments - pi / 2.0f);
+			return aStarts;
+		}();
+		static const auto s_aEnds = [] {
+			std::array<vec2, Segments> aEnds;
+			for(int Segment = 0; Segment < Segments; ++Segment)
+				aEnds[Segment] = direction(2.0f * pi * ((Segment + 1.0f) / Segments) - pi / 2.0f);
+			return aEnds;
+		}();
 		const float Outer = 25.0f * Scale;
 		const float Inner = Outer - Thickness;
 		const auto Ring = [&](float Amount, ColorRGBA Tint) {
-			Graphics()->SetColor(Tint);
+			IGraphics::CFreeformItem aArcs[Segments];
+			int Count = 0;
 			for(int Segment = 0; Segment < Segments && Segment < Amount * Segments; ++Segment)
 			{
-				const float A = 2.0f * pi * Segment / Segments - pi / 2.0f;
-				const float B = 2.0f * pi * std::min((Segment + 1.0f) / Segments, Amount) - pi / 2.0f;
-				const vec2 U = direction(A), V = direction(B);
-				const IGraphics::CFreeformItem Arc(Position + U * Outer, Position + V * Outer,
+				const float Stop = (Segment + 1.0f) / Segments;
+				const vec2 U = s_aStarts[Segment];
+				const vec2 V = Amount >= Stop ? s_aEnds[Segment] : direction(2.0f * pi * Amount - pi / 2.0f);
+				aArcs[Count++] = IGraphics::CFreeformItem(Position + U * Outer, Position + V * Outer,
 					Position + U * Inner, Position + V * Inner);
-				Graphics()->QuadsDrawFreeform(&Arc, 1);
+			}
+			if(Count > 0)
+			{
+				Graphics()->SetColor(Tint);
+				Graphics()->QuadsDrawFreeform(aArcs, Count);
 			}
 		};
 		Graphics()->TextureClear();
