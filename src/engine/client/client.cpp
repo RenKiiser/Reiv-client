@@ -239,8 +239,18 @@ int CClient::SendMsgActive(CMsgPacker *pMsg, int Flags)
 	return SendMsg(g_Config.m_ClDummy, pMsg, Flags);
 }
 
+void CClient::SendReivIam(int Conn)
+{
+	CMsgPacker Msg(NETMSG_IAMREIV, true);
+	Msg.AddString(REIV_CLIENT_VERSION " built on " __DATE__ ", " __TIME__);
+	Msg.AddString("ddnet: " GAME_RELEASE_VERSION);
+	SendMsg(Conn, &Msg, MSGFLAG_VITAL);
+}
+
 void CClient::SendInfo(int Conn)
 {
+	SendReivIam(Conn);
+
 	CMsgPacker MsgVer(NETMSG_CLIENTVER, true);
 	MsgVer.AddRaw(&m_ConnectionId, sizeof(m_ConnectionId));
 	MsgVer.AddInt(GameClient()->DDNetVersion());
