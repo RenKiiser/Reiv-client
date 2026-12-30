@@ -349,9 +349,38 @@ void CItems::RenderLaser(const CLaserData *pCurrent, bool IsPredicted)
 	RenderLaser(pCurrent->m_From, pCurrent->m_To, OuterColor, InnerColor, Ticks, TicksHead, Type);
 }
 
+static bool LaserPointVisible(CScreenRect Screen, vec2 Pos, float Padding)
+{
+	Screen.Expand(Padding);
+	return Screen.Inside(Pos);
+}
+
+// Test a segment against a padded viewport using separating axes. The
+// segment's perpendicular axis rejects diagonal beams that miss the corners
+// even when their axis-aligned bounding box overlaps the viewport.
+static bool LaserSegmentVisible(CScreenRect Screen, vec2 From, vec2 To, float Padding)
+{
+	Screen.Expand(Padding);
+	if(std::max(From.x, To.x) < Screen.m_TopLeft.x || std::min(From.x, To.x) > Screen.m_BottomRight.x ||
+		std::max(From.y, To.y) < Screen.m_TopLeft.y || std::min(From.y, To.y) > Screen.m_BottomRight.y)
+		return false;
+
+	const double Dx = static_cast<double>(To.x) - From.x;
+	const double Dy = static_cast<double>(To.y) - From.y;
+	const double HalfWidth = (static_cast<double>(Screen.m_BottomRight.x) - Screen.m_TopLeft.x) * 0.5;
+	const double HalfHeight = (static_cast<double>(Screen.m_BottomRight.y) - Screen.m_TopLeft.y) * 0.5;
+	const double X = static_cast<double>(Screen.m_TopLeft.x) + HalfWidth - From.x;
+	const double Y = static_cast<double>(Screen.m_TopLeft.y) + HalfHeight - From.y;
+	return !(std::abs(Dx * Y - Dy * X) > std::abs(Dx) * HalfHeight + std::abs(Dy) * HalfWidth);
+}
+
 void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA InnerColor, float TicksBody, float TicksHead, int Type) const
 {
 	const bool WeaponBeam = Type == LASERTYPE_RIFLE || Type == LASERTYPE_SHOTGUN;
+	const bool Effects = g_Config.m_ClReivLaserEffects;
+	const bool ModernEffects = Effects && Graphics()->IsConfigModernAPI();
+	const bool ShaderImpact = WeaponBeam && ModernEffects && Graphics()->IsQuadBufferingEnabled();
+	const CScreenRect Screen = Graphics()->GetScreen();
 	float BeamWidth = 1.0f;
 	if(WeaponBeam || Type == LASERTYPE_DRAGGER)
 	{
@@ -410,19 +439,22 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 		const float Ia = PulseBeam ? std::max(0.0f, 1.0f - a * 0.55f) : 1.0f - a;
 		const float CapRadius = 5.0f * BeamWidth * Ia;
 		const bool DrawBody = distance(From, Pos) > 0.01f;
-		if(DrawBody)
+		if(DrawBody && WeaponBeam)
 		{
-			if(WeaponBeam)
-			{
-				From -= Dir * CapRadius;
-				Pos += Dir * CapRadius;
-			}
+			From -= Dir * CapRadius;
+			Pos += Dir * CapRadius;
+		}
 
+		// Cull the animated beam after its caps are applied. Legacy pulse
+		// quads extend up to 12 units along the beam; keep that extra space.
+		const float BodyPadding = (Effects ? 14.0f : 7.0f) * BeamWidth * Ia + 1.0f + (Effects && !ModernEffects ? 12.0f : 0.0f);
+		if(DrawBody && Ia > 0.0f && LaserSegmentVisible(Screen, From, Pos, BodyPadding))
+		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
 
 			const vec2 Normal = vec2(Dir.y, -Dir.x) * BeamWidth;
-			if(g_Config.m_ClReivLaserEffects && Graphics()->IsConfigModernAPI())
+			if(ModernEffects)
 			{
 				const float Pulse = 0.90f + 0.10f * std::sin(TicksBody * 0.42f);
 				const vec2 Glow = Normal * (14.0f * Ia);
@@ -438,7 +470,7 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 			}
 			else
 			{
-				if(g_Config.m_ClReivLaserEffects)
+				if(Effects)
 				{
 					const float Pulse = 0.72f + 0.28f * std::sin(TicksBody * 0.42f);
 					const vec2 Glow = Normal * (14.0f * Ia);
@@ -449,16 +481,17 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 					Graphics()->SetColor(InnerColor.WithMultipliedAlpha(0.18f * Pulse));
 					IGraphics::CFreeformItem InnerGlowQuad(From - InnerGlow, From + InnerGlow, Pos - InnerGlow, Pos + InnerGlow);
 					Graphics()->QuadsDrawFreeform(&InnerGlowQuad, 1);
+					const vec2 Along = Dir * std::min(12.0f, distance(From, Pos) * 0.08f);
+					const vec2 Across = Normal * (2.1f * Ia);
+					Graphics()->SetColor(InnerColor.WithMultipliedAlpha(0.50f * Pulse));
+					IGraphics::CFreeformItem aPulseQuads[3];
 					for(int Index = 0; Index < 3; ++Index)
 					{
 						const float T = std::fmod(TicksBody * 0.045f + Index / 3.0f, 1.0f);
 						const vec2 Center = mix(From, Pos, std::clamp(T, 0.0f, 1.0f));
-						const vec2 Along = Dir * std::min(12.0f, distance(From, Pos) * 0.08f);
-						const vec2 Across = Normal * (2.1f * Ia);
-						Graphics()->SetColor(InnerColor.WithMultipliedAlpha(0.50f * Pulse));
-						IGraphics::CFreeformItem PulseQuad(Center - Along - Across, Center - Along + Across, Center + Along - Across, Center + Along + Across);
-						Graphics()->QuadsDrawFreeform(&PulseQuad, 1);
+						aPulseQuads[Index] = IGraphics::CFreeformItem(Center - Along - Across, Center - Along + Across, Center + Along - Across, Center + Along + Across);
 					}
+					Graphics()->QuadsDrawFreeform(aPulseQuads, 3);
 				}
 
 				// do outline
@@ -484,14 +517,15 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 
 			Graphics()->QuadsEnd();
 		}
-		if(WeaponBeam && g_Config.m_ClReivLaserEffects && (!PulseBeam || distance(Pos, Impact) <= CapRadius + 0.1f))
+		const float ImpactRadius = ShaderImpact ? std::clamp(25.0f * BeamWidth, 18.0f, 56.0f) : (7.0f + a * 6.0f) * BeamWidth;
+		if(WeaponBeam && Effects && a < 1.0f && LaserPointVisible(Screen, Impact, ImpactRadius + 1.0f) && (!PulseBeam || distance(Pos, Impact) <= CapRadius + 0.1f))
 		{
 			const float Fade = std::clamp(1.0f - a, 0.0f, 1.0f);
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			if(Graphics()->IsConfigModernAPI() && Graphics()->IsQuadBufferingEnabled())
+			if(ShaderImpact)
 			{
-				const float Radius = std::clamp(25.0f * BeamWidth, 18.0f, 56.0f);
+				const float Radius = ImpactRadius;
 				Graphics()->SetColor(OuterColor.WithAlpha(OuterColor.a * Fade));
 				ReivStyle::SetParticleMaterial(Graphics(), 8);
 				const IGraphics::CQuadItem Burst(Impact.x - Radius, Impact.y - Radius, Radius * 2.0f, Radius * 2.0f);
@@ -500,7 +534,7 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 			else
 			{
 				Graphics()->SetColor(InnerColor.WithMultipliedAlpha(Fade * 0.65f));
-				Graphics()->DrawCircle(Impact.x, Impact.y, (7.0f + a * 6.0f) * BeamWidth, 12);
+				Graphics()->DrawCircle(Impact.x, Impact.y, ImpactRadius, 12);
 			}
 			Graphics()->QuadsEnd();
 			Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
@@ -511,6 +545,11 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 		else if(!DrawBody)
 			return;
 	}
+
+	// The head can be visible independently of the body (and vice versa).
+	// This margin covers rotated sprites, dragger orbs and legacy sparks.
+	if(!LaserPointVisible(Screen, Type == LASERTYPE_DRAGGER ? From : Pos, 40.0f))
+		return;
 
 	// render head
 	if(Type == LASERTYPE_DOOR)
@@ -564,7 +603,7 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 	}
 	else if(WeaponBeam)
 	{
-		if(g_Config.m_ClReivLaserEffects && Graphics()->IsConfigModernAPI() && Graphics()->IsQuadBufferingEnabled())
+		if(ShaderImpact)
 			return; // The shader burst already provides the streaks for this impact.
 		const float Fade = std::clamp(1.0f - TicksBody / 12.0f, 0.0f, 1.0f);
 		if(Fade <= 0.0f)
@@ -626,7 +665,9 @@ void CItems::OnRender()
 
 	constexpr float TileSize = 64.0f;
 	ScreenRectProjectile.Expand(TileSize);
-	ScreenRectLaser.Expand(TileSize / 2.0f);
+	// Wide glow/caps and the shader impact (up to 56 units) need more
+	// room than the old 32-unit margin. Individual effects are culled below.
+	ScreenRectLaser.Expand(TileSize);
 	ScreenRectPickup.Expand(1.75f * TileSize, 0.75f * TileSize);
 
 	auto IsLaserInside = [&](const CLaserData &LaserData) -> bool {
