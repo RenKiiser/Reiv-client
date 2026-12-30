@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 /************************
  * Render Buffer Helper *
@@ -390,9 +391,21 @@ void CRenderLayerTile::RenderTileLayer(const ColorRGBA &Color, const CRenderLaye
 					dbg_assert(End.IndexBufferByteOffset() >= Start.IndexBufferByteOffset(), "Tile offsets are not monotone.");
 					unsigned int NumVertices = ((End.IndexBufferByteOffset() - Start.IndexBufferByteOffset()) / sizeof(unsigned int)) + (End.DoDraw() ? 6lu : 0lu);
 
-					if(NumVertices)
+					if(!NumVertices)
+						continue;
+
+					// Empty tiles have no indices. Adjacent visible row slices can
+					// therefore share one draw without adding any offscreen tiles.
+					const offset_ptr ByteOffset = Start.IndexBufferByteOffset();
+					if(!vpIndexOffsets.empty() &&
+						reinterpret_cast<offset_ptr>(vpIndexOffsets.back()) + static_cast<offset_ptr>(vDrawCounts.back()) * sizeof(unsigned int) == ByteOffset &&
+						static_cast<uint64_t>(vDrawCounts.back()) + NumVertices <= std::numeric_limits<int>::max())
 					{
-						vpIndexOffsets.push_back((offset_ptr_size)Start.IndexBufferByteOffset());
+						vDrawCounts.back() += NumVertices;
+					}
+					else
+					{
+						vpIndexOffsets.push_back(reinterpret_cast<offset_ptr_size>(ByteOffset));
 						vDrawCounts.push_back(NumVertices);
 					}
 				}
