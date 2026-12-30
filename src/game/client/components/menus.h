@@ -55,7 +55,7 @@ class CMenus : public CComponent
 	void PollReivUpdate();
 	struct SMessengerConversation
 	{
-		std::string m_Id, m_Name, m_Body, m_Kind, m_CreatedAt;
+		std::string m_Id, m_Name, m_Body, m_Kind, m_Time;
 		std::string m_Skin;
 		int64_t m_Newest = 0, m_Unread = 0, m_LastSeen = 0;
 		int m_SkinBody = 0, m_SkinFeet = 0;
@@ -94,6 +94,7 @@ class CMenus : public CComponent
 	std::unordered_map<std::string, std::string> m_MessengerDrafts;
 	std::unordered_map<std::string, int> m_MessengerStickerUsage;
 	std::unordered_map<std::string, int64_t> m_MessengerUnreadCache;
+	bool m_MessengerUnreadCacheDirty = true;
 	int64_t m_MessengerTranslationId = 0, m_MessengerNextTranslation = 0;
 	int m_MessengerTranslationLanguage = -1;
 	EMessengerRequest m_MessengerReadKind = EMessengerRequest::LIST, m_MessengerWriteKind = EMessengerRequest::SEND;
@@ -132,7 +133,7 @@ class CMenus : public CComponent
 	std::vector<const char *> FindReivEmoji(const char *pQuery) const;
 	void DrawEmojiIcon(const CUIRect &Rect, const char *pEmoji, float Alpha = 1.0f);
 	void LoadMessengerPersistence();
-	void SaveMessengerUnreadCache() const;
+	void SaveMessengerUnreadCache();
 	void SaveStickerUsage() const;
 	void RenderReivCommunityLayout(CUIRect View, bool Chat, CUIRect &Sidebar, CUIRect &Main);
 	void RenderReivMessenger(CUIRect View);
