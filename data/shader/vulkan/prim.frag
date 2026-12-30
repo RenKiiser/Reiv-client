@@ -16,9 +16,18 @@ float hash(vec2 p){
   v+=dot(v,v.yzx+33.33);
   return fract((v.x+v.y)*v.z);
 }
-float weatherSegment(vec2 p, vec2 a, vec2 b) {
+float weatherSegmentSquared(vec2 p, vec2 a, vec2 b) {
     vec2 ab = b - a;
-    return length(p - a - ab * clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0));
+    vec2 d = p - a - ab * clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    return dot(d, d);
+}
+// The opposite arms and their side branches are mirror images. Folding
+// both coordinates finds the closest of those segments with three tests.
+float snowArmSquared(vec2 p) {
+    vec2 q = abs(p);
+    float d = weatherSegmentSquared(q, vec2(0.0), vec2(0.83, 0.0));
+    d = min(d, weatherSegmentSquared(q, vec2(0.52, 0.0), vec2(0.70, 0.18)));
+    return min(d, weatherSegmentSquared(q, vec2(0.28, 0.0), vec2(0.40, 0.12)));
 }
 // REIV / ASCENT. Screen-space, texture-free background.
 const vec3 PURPLE = vec3(142.,109.,255.)/255.;
@@ -280,18 +289,13 @@ void main()
 		}
 		else if(wStyle < 1.5)
 		{
-			float crystal = 1.0;
-			for(int i = 0; i < 6; ++i)
-			{
-				float angle = float(i) * 1.04719755;
-				vec2 q = vec2(dot(p, vec2(cos(angle), sin(angle))), dot(p, vec2(-sin(angle), cos(angle))));
-				crystal = min(crystal, weatherSegment(q, vec2(0.0), vec2(0.83, 0.0)));
-				crystal = min(crystal, weatherSegment(q, vec2(0.52, 0.0), vec2(0.70, 0.18)));
-				crystal = min(crystal, weatherSegment(q, vec2(0.52, 0.0), vec2(0.70, -0.18)));
-				crystal = min(crystal, weatherSegment(q, vec2(0.28, 0.0), vec2(0.40, 0.12)));
-				crystal = min(crystal, weatherSegment(q, vec2(0.28, 0.0), vec2(0.40, -0.12)));
-			}
-			mask = 1.0 - smoothstep(0.018, 0.055, crystal);
+			// Three axes cover all six arms. Keep distances squared until
+			// the final smoothstep to avoid a square root for every segment.
+			const float Sin60 = 0.8660254;
+			float crystal = snowArmSquared(p);
+			crystal = min(crystal, snowArmSquared(vec2(0.5 * p.x + Sin60 * p.y, -Sin60 * p.x + 0.5 * p.y)));
+			crystal = min(crystal, snowArmSquared(vec2(-0.5 * p.x + Sin60 * p.y, -Sin60 * p.x - 0.5 * p.y)));
+			mask = 1.0 - smoothstep(0.018, 0.055, sqrt(crystal));
 			tint = mix(tint, vec3(1.0), 0.5);
 		}
 		else if(wStyle < 3.5)
@@ -306,15 +310,20 @@ void main()
 			float center = 0.06 * sin(lx * 3.0);
 			float halfW = 0.48 * pow(max(0.0, 1.0 - lx * lx), 0.8);
 			float body = (1.0 - smoothstep(-0.025, 0.035, abs(p.y - center) - halfW)) * (1.0 - smoothstep(0.92, 1.0, abs(lx)));
-			float veins = weatherSegment(p, vec2(-0.88, -0.03), vec2(0.9, 0.03));
-			for(int i = 0; i < 5; ++i)
+			float vein = 0.0;
+			// Outside the leaf silhouette the veins cannot affect the color.
+			if(body > 0.0)
 			{
-				float x = -0.65 + float(i) * 0.29;
-				float width = 0.43 * pow(max(0.0, 1.0 - (x + 0.22) * (x + 0.22)), 0.8);
-				veins = min(veins, weatherSegment(p, vec2(x, 0.06 * sin(x * 3.0)), vec2(x + 0.22, width * 0.82)));
-				veins = min(veins, weatherSegment(p, vec2(x, 0.06 * sin(x * 3.0)), vec2(x + 0.22, -width * 0.82)));
+				float veins = weatherSegmentSquared(p, vec2(-0.88, -0.03), vec2(0.9, 0.03));
+				for(int i = 0; i < 5; ++i)
+				{
+					float x = -0.65 + float(i) * 0.29;
+					float width = 0.43 * pow(max(0.0, 1.0 - (x + 0.22) * (x + 0.22)), 0.8);
+					veins = min(veins, weatherSegmentSquared(p, vec2(x, 0.06 * sin(x * 3.0)), vec2(x + 0.22, width * 0.82)));
+					veins = min(veins, weatherSegmentSquared(p, vec2(x, 0.06 * sin(x * 3.0)), vec2(x + 0.22, -width * 0.82)));
+				}
+				vein = (1.0 - smoothstep(0.008, 0.027, sqrt(veins))) * body;
 			}
-			float vein = (1.0 - smoothstep(0.008, 0.027, veins)) * body;
 			mask = body;
 			tint *= mix(0.82, 1.12, clamp((p.y + 0.6) / 1.2, 0.0, 1.0));
 			tint = mix(tint, tint * 0.65 + vec3(0.16, 0.12, 0.06), vein * 0.55);
