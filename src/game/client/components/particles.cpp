@@ -219,6 +219,9 @@ bool CParticles::ParticleIsVisibleOnScreen(const vec2 &CurPos, float CurSize) co
 
 void CParticles::RenderGroup(int Group)
 {
+	if(m_aFirstPart[Group] == -1)
+		return;
+
 	IGraphics::CTextureHandle *aParticles = GameClient()->m_ParticlesSkin.m_aSpriteParticles;
 	int FirstParticleOffset = SPRITE_PART_SLICE;
 	int ParticleQuadContainerIndex = m_ParticleQuadContainerIndex;
@@ -241,9 +244,9 @@ void CParticles::RenderGroup(int Group)
 				continue;
 			const float Progress = Particle.m_Life / Particle.m_LifeSpan;
 			const float Size = mix(Particle.m_StartSize, Particle.m_EndSize, Progress) * 3.2f;
-			if(!ParticleIsVisibleOnScreen(Particle.m_Pos, Size))
-				continue;
 			const float Alpha = Particle.m_UseAlphaFading ? mix(Particle.m_StartAlpha, Particle.m_EndAlpha, Progress) : Particle.m_Color.a;
+			if(Alpha * 0.16f * 255.0f + 0.5f < 1.0f || !ParticleIsVisibleOnScreen(Particle.m_Pos, Size))
+				continue;
 			Graphics()->SetColor(Particle.m_Color.r, Particle.m_Color.g, Particle.m_Color.b, Alpha * 0.16f);
 			IGraphics::CQuadItem Quad(Particle.m_Pos.x, Particle.m_Pos.y, Size, Size);
 			Graphics()->QuadsDraw(&Quad, 1);
@@ -264,28 +267,7 @@ void CParticles::RenderGroup(int Group)
 		// batching makes sense for stuff like ninja particles
 		ColorRGBA LastColor;
 		int LastQuadOffset = 0;
-
-		if(i != -1)
-		{
-			float Alpha = m_aParticles[i].m_Color.a;
-			if(m_aParticles[i].m_UseAlphaFading)
-			{
-				float a = m_aParticles[i].m_Life / m_aParticles[i].m_LifeSpan;
-				Alpha = mix(m_aParticles[i].m_StartAlpha, m_aParticles[i].m_EndAlpha, a);
-			}
-			LastColor.r = m_aParticles[i].m_Color.r;
-			LastColor.g = m_aParticles[i].m_Color.g;
-			LastColor.b = m_aParticles[i].m_Color.b;
-			LastColor.a = Alpha;
-
-			Graphics()->SetColor(
-				m_aParticles[i].m_Color.r,
-				m_aParticles[i].m_Color.g,
-				m_aParticles[i].m_Color.b,
-				Alpha);
-
-			LastQuadOffset = m_aParticles[i].m_Spr;
-		}
+		int LastAlphaByte = -1;
 
 		while(i != -1)
 		{
@@ -300,14 +282,20 @@ void CParticles::RenderGroup(int Group)
 			}
 
 			// the current position, respecting the size, is inside the viewport, render it, else ignore
-			if(ParticleIsVisibleOnScreen(p, Size))
+			if(Alpha * 255.0f + 0.5f >= 1.0f && ParticleIsVisibleOnScreen(p, Size))
 			{
-				if((size_t)CurParticleRenderCount == GRAPHICS_MAX_PARTICLES_RENDER_COUNT || LastColor.r != m_aParticles[i].m_Color.r || LastColor.g != m_aParticles[i].m_Color.g || LastColor.b != m_aParticles[i].m_Color.b || LastColor.a != Alpha || LastQuadOffset != QuadOffset)
+				// Match the graphics backend's 8-bit vertex color conversion.
+				// Adjacent particles with the same rendered alpha can share a batch.
+				const int AlphaByte = static_cast<int>(std::clamp(Alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+				if(CurParticleRenderCount == 0 || (size_t)CurParticleRenderCount == GRAPHICS_MAX_PARTICLES_RENDER_COUNT || LastColor.r != m_aParticles[i].m_Color.r || LastColor.g != m_aParticles[i].m_Color.g || LastColor.b != m_aParticles[i].m_Color.b || LastAlphaByte != AlphaByte || LastQuadOffset != QuadOffset)
 				{
-					dbg_assert(LastQuadOffset >= FirstParticleOffset, "Invalid particle offsets: %d < %d", LastQuadOffset, FirstParticleOffset);
-					Graphics()->TextureSet(aParticles[LastQuadOffset - FirstParticleOffset]);
-					Graphics()->RenderQuadContainerAsSpriteMultiple(ParticleQuadContainerIndex, LastQuadOffset - FirstParticleOffset, CurParticleRenderCount, s_aParticleRenderInfo);
-					CurParticleRenderCount = 0;
+					if(CurParticleRenderCount > 0)
+					{
+						dbg_assert(LastQuadOffset >= FirstParticleOffset, "Invalid particle offsets: %d < %d", LastQuadOffset, FirstParticleOffset);
+						Graphics()->TextureSet(aParticles[LastQuadOffset - FirstParticleOffset]);
+						Graphics()->RenderQuadContainerAsSpriteMultiple(ParticleQuadContainerIndex, LastQuadOffset - FirstParticleOffset, CurParticleRenderCount, s_aParticleRenderInfo);
+						CurParticleRenderCount = 0;
+					}
 					LastQuadOffset = QuadOffset;
 
 					Graphics()->SetColor(
@@ -319,7 +307,7 @@ void CParticles::RenderGroup(int Group)
 					LastColor.r = m_aParticles[i].m_Color.r;
 					LastColor.g = m_aParticles[i].m_Color.g;
 					LastColor.b = m_aParticles[i].m_Color.b;
-					LastColor.a = Alpha;
+					LastAlphaByte = AlphaByte;
 				}
 
 				s_aParticleRenderInfo[CurParticleRenderCount].m_Pos[0] = p.x;
@@ -345,6 +333,7 @@ void CParticles::RenderGroup(int Group)
 		int i = m_aFirstPart[Group];
 
 		Graphics()->WrapClamp();
+		int LastQuadOffset = -1;
 
 		while(i != -1)
 		{
@@ -358,10 +347,19 @@ void CParticles::RenderGroup(int Group)
 			}
 
 			// the current position, respecting the size, is inside the viewport, render it, else ignore
-			if(ParticleIsVisibleOnScreen(p, Size))
+			if(Alpha * 255.0f + 0.5f >= 1.0f && ParticleIsVisibleOnScreen(p, Size))
 			{
-				Graphics()->TextureSet(aParticles[m_aParticles[i].m_Spr - FirstParticleOffset]);
-				Graphics()->QuadsBegin();
+				// Vertex colors and rotations are baked into each quad. Only a
+				// texture change requires flushing the legacy renderer's batch.
+				const int QuadOffset = m_aParticles[i].m_Spr;
+				if(QuadOffset != LastQuadOffset)
+				{
+					if(LastQuadOffset != -1)
+						Graphics()->QuadsEnd();
+					Graphics()->TextureSet(aParticles[QuadOffset - FirstParticleOffset]);
+					Graphics()->QuadsBegin();
+					LastQuadOffset = QuadOffset;
+				}
 
 				Graphics()->QuadsSetRotation(m_aParticles[i].m_Rot);
 
@@ -373,11 +371,12 @@ void CParticles::RenderGroup(int Group)
 
 				IGraphics::CQuadItem QuadItem(p.x, p.y, Size, Size);
 				Graphics()->QuadsDraw(&QuadItem, 1);
-				Graphics()->QuadsEnd();
 			}
 
 			i = m_aParticles[i].m_NextPart;
 		}
+		if(LastQuadOffset != -1)
+			Graphics()->QuadsEnd();
 		Graphics()->WrapNormal();
 	}
 }
