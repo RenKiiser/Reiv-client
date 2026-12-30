@@ -341,6 +341,15 @@ if(NOT MSVC AND NOT HAIKU)
 
   # Disable exceptions as DDNet does not use them.
   add_cxx_compiler_flag_if_supported(OUR_FLAGS -fno-exceptions)
+  # Reiv's update installation and asynchronous statistics checkpoint handle exceptions.
+  # Keep the exception setting of the common precompiled header unchanged.
+  if(FLAG_SUPPORTED_fno_exceptions)
+    set_source_files_properties(
+      src/game/client/components/menus.cpp
+      src/game/client/reiv_sync.cpp
+      PROPERTIES COMPILE_OPTIONS "-fexceptions" SKIP_PRECOMPILE_HEADERS ON
+    )
+  endif()
 
   # Inaccurate floating point numbers cause problems on mingw-w64-gcc when
   # compiling for x86, might cause problems elsewhere. So don't store floats
