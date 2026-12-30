@@ -888,41 +888,49 @@ void CPlayers::RenderPlayer(
 	bool WantOtherDir = (Player.m_Direction == -1 && Vel.x > 0) || (Player.m_Direction == 1 && Vel.x < 0);
 	bool Inactive = ClientId >= 0 && (GameClient()->m_aClients[ClientId].m_Afk || GameClient()->m_aClients[ClientId].m_Paused);
 
-	// evaluate animation
-	float WalkTime = std::fmod(Position.x, 100.0f) / 100.0f;
-	float RunTime = std::fmod(Position.x, 200.0f) / 200.0f;
+	// Cache the poses that always use time zero. Copy them before adding
+	// per-player weapon animations so the shared poses stay immutable.
+	static const CAnimState s_BasePose = [] {
+		CAnimState Pose;
+		Pose.Set(&g_pData->m_aAnimations[ANIM_BASE], 0.0f);
+		return Pose;
+	}();
+	const auto FixedPose = [](int Animation) {
+		CAnimState Pose = s_BasePose;
+		Pose.Add(&g_pData->m_aAnimations[Animation], 0.0f, 1.0f);
+		return Pose;
+	};
 
-	// Don't do a moon walk outside the left border
-	if(WalkTime < 0.0f)
-		WalkTime += 1.0f;
-	if(RunTime < 0.0f)
-		RunTime += 1.0f;
-
-	CAnimState State;
-	State.Set(&g_pData->m_aAnimations[ANIM_BASE], 0.0f);
-
+	CAnimState State = s_BasePose;
 	if(InAir)
 	{
-		State.Add(&g_pData->m_aAnimations[ANIM_INAIR], 0.0f, 1.0f); // TODO: some sort of time here
+		static const CAnimState s_InAirPose = FixedPose(ANIM_INAIR);
+		State = s_InAirPose;
 	}
 	else if(Stationary)
 	{
 		if(Inactive)
 		{
-			State.Add(Direction.x < 0.0f ? &g_pData->m_aAnimations[ANIM_SIT_LEFT] : &g_pData->m_aAnimations[ANIM_SIT_RIGHT], 0.0f, 1.0f); // TODO: some sort of time here
+			static const CAnimState s_SitLeftPose = FixedPose(ANIM_SIT_LEFT);
+			static const CAnimState s_SitRightPose = FixedPose(ANIM_SIT_RIGHT);
+			State = Direction.x < 0.0f ? s_SitLeftPose : s_SitRightPose;
 			RenderInfo.m_FeetFlipped = true;
 		}
 		else
 		{
-			State.Add(&g_pData->m_aAnimations[ANIM_IDLE], 0.0f, 1.0f); // TODO: some sort of time here
+			State = *CAnimState::GetIdle();
 		}
 	}
 	else if(!WantOtherDir)
 	{
-		if(Running)
-			State.Add(Player.m_VelX < 0 ? &g_pData->m_aAnimations[ANIM_RUN_LEFT] : &g_pData->m_aAnimations[ANIM_RUN_RIGHT], RunTime, 1.0f);
-		else
-			State.Add(&g_pData->m_aAnimations[ANIM_WALK], WalkTime, 1.0f);
+		// Only evaluate the selected walking/running phase.
+		const float CycleLength = Running ? 200.0f : 100.0f;
+		float CycleTime = std::fmod(Position.x, CycleLength) / CycleLength;
+		// Don't do a moon walk outside the left border.
+		if(CycleTime < 0.0f)
+			CycleTime += 1.0f;
+		const int Animation = Running ? (Player.m_VelX < 0 ? ANIM_RUN_LEFT : ANIM_RUN_RIGHT) : ANIM_WALK;
+		State.Add(&g_pData->m_aAnimations[Animation], CycleTime, 1.0f);
 	}
 
 	const float HammerAnimationTimeScale = 5.0f;
