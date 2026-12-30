@@ -694,23 +694,43 @@ void CEffects::RenderWeather(bool Foreground)
 		const int LocalId = GameClient()->m_Snap.m_LocalClientId;
 		const bool HasPlayer = LocalId >= 0 && GameClient()->m_Snap.m_aCharacters[LocalId].m_Active;
 		const vec2 Player = HasPlayer ? GameClient()->m_aClients[LocalId].m_RenderPos : vec2(0, 0);
-		std::array<vec2, MAX_CLIENTS> aBodies;
+		struct SBody
+		{
+			vec2 m_Pos;
+			int m_Id;
+		};
+		std::array<SBody, MAX_CLIENTS> aBodies;
 		int BodyCount = 0;
 		// Character collision is sampled only when the fixed-step simulation advances.
 		for(int Id = 0; m_WeatherAccumulator >= Step && Id < MAX_CLIENTS; ++Id)
 		{
 			const auto &Tee = GameClient()->m_aClients[Id];
 			if(GameClient()->m_Snap.m_aCharacters[Id].m_Active && SpawnBounds.Inside(Tee.m_RenderPos))
-				aBodies[BodyCount++] = Tee.m_RenderPos;
+				aBodies[BodyCount++] = {Tee.m_RenderPos, Id};
 		}
+		// Use the original linear scan for small crowds. For larger crowds, restrict
+		// each particle to nearby X coordinates instead of scanning every tee.
+		const bool SortedBodies = BodyCount > 8;
+		const auto BodiesEnd = aBodies.begin() + BodyCount;
+		if(SortedBodies)
+			std::sort(aBodies.begin(), BodiesEnd, [](const SBody &A, const SBody &B) { return A.m_Pos.x < B.m_Pos.x; });
 		const auto CollideTee = [&](SWeatherParticle &Particle, vec2 &Next) {
+			if(BodyCount == 0)
+				return;
+			const auto First = SortedBodies ? std::lower_bound(aBodies.begin(), BodiesEnd, Particle.m_Position.x,
+				[](const SBody &Body, float X) { return X - Body.m_Pos.x > 90.0f; }) :
+										aBodies.begin();
 			const vec2 StepVector = Next - Particle.m_Position;
 			const float StepLength = std::max(0.01f, dot(StepVector, StepVector));
-			for(int Index = 0; Index < BodyCount; ++Index)
+			const SBody *pHit = nullptr;
+			vec2 HitContact;
+			float HitDistanceSquared = 0.0f;
+			for(auto It = First; It != BodiesEnd; ++It)
 			{
-				const vec2 Center = aBodies[Index];
-				const vec2 Relative = Particle.m_Position - Center;
-				if(std::abs(Relative.x) > 90.0f || std::abs(Relative.y) > 90.0f)
+				const vec2 Relative = Particle.m_Position - It->m_Pos;
+				if(SortedBodies && Relative.x < -90.0f)
+					break;
+				if(std::abs(Relative.x) > 90.0f || std::abs(Relative.y) > 90.0f || (pHit && It->m_Id > pHit->m_Id))
 					continue;
 				const float At = std::clamp(-dot(Relative, StepVector) / StepLength, 0.0f, 1.0f);
 				const vec2 Contact = Relative + StepVector * At;
@@ -722,14 +742,22 @@ void CEffects::RenderWeather(bool Foreground)
 					Particle.m_Life = 0.0f;
 					return;
 				}
-				const vec2 Normal = DistanceSquared > 0.01f ? Contact / std::sqrt(DistanceSquared) : vec2(0, -1);
-				Next = Center + Normal * 27.2f;
+				// Non-rain particles must still bounce off the first matching client ID.
+				pHit = &*It;
+				HitContact = Contact;
+				HitDistanceSquared = DistanceSquared;
+				if(!SortedBodies)
+					break;
+			}
+			if(pHit)
+			{
+				const vec2 Normal = HitDistanceSquared > 0.01f ? HitContact / std::sqrt(HitDistanceSquared) : vec2(0, -1);
+				Next = pHit->m_Pos + Normal * 27.2f;
 				const float Into = dot(Particle.m_Velocity, Normal);
 				if(Into < 0.0f)
 					Particle.m_Velocity -= Normal * (Into * 1.3f);
 				Particle.m_Velocity += Normal * 16.0f;
 				Particle.m_Ballistic = true;
-				return;
 			}
 		};
 		while(m_WeatherAccumulator >= Step)
@@ -851,8 +879,8 @@ void CEffects::RenderWeather(bool Foreground)
 				vec2 Next = Particle.m_Position + (Particle.m_Velocity + vec2(Wind + Sway, 0)) * (Step * (Particle.m_Ballistic ? 1.0f : Speed));
 				CollideTee(Particle, Next);
 				vec2 Before;
-				const bool CrossesCell = static_cast<int>(std::floor(Particle.m_Position.x / 32.0f)) != static_cast<int>(std::floor(Next.x / 32.0f)) ||
-							 static_cast<int>(std::floor(Particle.m_Position.y / 32.0f)) != static_cast<int>(std::floor(Next.y / 32.0f));
+				const bool CrossesCell = !Rain && (static_cast<int>(std::floor(Particle.m_Position.x / 32.0f)) != static_cast<int>(std::floor(Next.x / 32.0f)) ||
+							 static_cast<int>(std::floor(Particle.m_Position.y / 32.0f)) != static_cast<int>(std::floor(Next.y / 32.0f)));
 				if(!Rain && (CrossesCell || Collision()->CheckPoint(Next)) &&
 					Collision()->IntersectLine(Particle.m_Position, Next, nullptr, &Before))
 				{
@@ -927,29 +955,42 @@ void CEffects::RenderWeather(bool Foreground)
 	Graphics()->QuadsBegin();
 	if(ShaderWeather)
 		ReivStyle::SetParticleMaterial(Graphics(), Style);
+	const float GroundFadeDuration = std::max(0.0001f, std::min(GroundLifetime, 0.33f));
 	const auto DrawParticles = [&](const auto &vParticles) {
 		for(const auto &Particle : vParticles)
 		{
 			if(Particle.m_Foreground != Foreground || Particle.m_Age >= Particle.m_Life)
 				continue;
-			const float Sway = Rain ? 0.0f : 20.0f * std::sin(Particle.m_Age * 2.0f + Particle.m_Angle);
-			const vec2 Ahead = Particle.m_Position + (Particle.m_Velocity + vec2(Wind + Sway, 0)) * ((Particle.m_Ballistic ? 1.0f : Speed) * m_WeatherAccumulator);
-			vec2 DrawPosition = Particle.m_GroundTime >= 0.0f || (!Rain && Collision()->CheckPoint(Ahead)) ? Particle.m_Position : Ahead;
-			if(Particle.m_GroundTime >= 0.0f && Particle.m_LandingOffset > 0.0f)
-				DrawPosition.y += Particle.m_LandingOffset * (1.0f - std::clamp(Particle.m_LandingAge / 0.15f, 0.0f, 1.0f));
+			const bool Settled = Particle.m_GroundTime >= 0.0f;
+			const float LandingBlend = std::clamp(Particle.m_LandingAge / 0.15f, 0.0f, 1.0f);
+			vec2 DrawPosition = Particle.m_Position;
+			if(Settled)
+			{
+				if(Particle.m_LandingOffset > 0.0f)
+					DrawPosition.y += Particle.m_LandingOffset * (1.0f - LandingBlend);
+			}
+			else
+			{
+				const float Sway = Rain ? 0.0f : 20.0f * std::sin(Particle.m_Age * 2.0f + Particle.m_Angle);
+				const vec2 Ahead = Particle.m_Position + (Particle.m_Velocity + vec2(Wind + Sway, 0)) * ((Particle.m_Ballistic ? 1.0f : Speed) * m_WeatherAccumulator);
+				if(Rain || !Collision()->CheckPoint(Ahead))
+					DrawPosition = Ahead;
+			}
 			// The back layer remains occluded by solid gameplay tiles even when the map draws their art in the background pass.
 			if(!Screen.Inside(DrawPosition) || (Rain && !Foreground && Collision()->CheckPoint(DrawPosition)))
 				continue;
-			const float GroundFadeDuration = std::min(GroundLifetime, 0.33f);
-			const float PileFade = std::clamp((GroundLifetime - Particle.m_GroundTime) / std::max(0.0001f, GroundFadeDuration), 0.0f, 1.0f);
-			const float LandingBlend = std::clamp(Particle.m_LandingAge / 0.15f, 0.0f, 1.0f);
-			const float GroundFade = Particle.m_GroundTime < 0.0f ? 1.0f : mix(1.0f, PileFade, LandingBlend);
+			const float GroundFade = Settled ? mix(1.0f, std::clamp((GroundLifetime - Particle.m_GroundTime) / GroundFadeDuration, 0.0f, 1.0f), LandingBlend) : 1.0f;
 			const float BirthFade = Particle.m_Age / std::max(0.03f, Particle.m_BirthFade);
 			const float Fade = std::min({1.0f, BirthFade, (Particle.m_Life - Particle.m_Age) * 4.0f, GroundFade});
+			const float Alpha = Opacity * Fade;
+			// Vertex colors are stored as 8-bit values; a fully transparent quad
+			// cannot contribute to the weather effect.
+			if(Alpha * 255.0f + 0.5f < 1.0f)
+				continue;
 			const float Size = Particle.m_Size;
 			const float Angle = Rain ? -std::atan2(Wind + Particle.m_Velocity.x, Particle.m_Velocity.y) : Particle.m_Angle;
 			Graphics()->QuadsSetRotation(Angle);
-			Graphics()->SetColor(aColors[Style].WithAlpha(Opacity * Fade));
+			Graphics()->SetColor(aColors[Style].WithAlpha(Alpha));
 			IGraphics::CQuadItem Quad(DrawPosition.x, DrawPosition.y, Size, Size);
 			Graphics()->QuadsDraw(&Quad, 1);
 		}
