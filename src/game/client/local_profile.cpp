@@ -21,9 +21,12 @@
 #include <base/io.h>
 #include <base/secure.h>
 
+// Windows types must be declared before the crypto headers.
+// clang-format off
+#include <windows.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
-#include <windows.h>
+// clang-format on
 
 #include <array>
 #include <cstring>

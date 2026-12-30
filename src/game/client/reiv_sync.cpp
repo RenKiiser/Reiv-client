@@ -32,8 +32,11 @@
 #include <thread>
 
 #if defined(CONF_FAMILY_WINDOWS)
-#include <wincrypt.h>
+// Windows types must be declared before the crypto headers.
+// clang-format off
 #include <windows.h>
+#include <wincrypt.h>
+// clang-format on
 #endif
 
 namespace
