@@ -6,6 +6,7 @@
 #include <base/hash.h>
 
 #include <cstdint>
+#include <vector>
 
 class IStorage;
 
@@ -102,6 +103,11 @@ private:
 	};
 	SDailyStats &CurrentDay();
 	SStats m_Stats{};
+	// Derived from the occupied prefix of m_aMapFinishes; not part of the on-disk profile.
+	mutable std::vector<SHA256_DIGEST> m_vMapFinishHashes;
+	mutable uint64_t m_MapFinishPoints = 0;
+	mutable bool m_MapFinishIndexValid = false;
+	void UpdateMapFinishIndex() const;
 	CReivSync m_Sync;
 	int64_t m_LastTick = 0;
 	int64_t m_LastSave = 0;

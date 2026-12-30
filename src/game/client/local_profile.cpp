@@ -350,6 +350,7 @@ bool CLocalProfile::Import(IStorage *pStorage, const char *pPassword)
 			Entry.m_aName[sizeof(Entry.m_aName) - 1] = 0;
 	Stats.m_aLastGoresMap[sizeof(Stats.m_aLastGoresMap) - 1] = 0;
 	m_Stats = Stats;
+	m_MapFinishIndexValid = false;
 	if(!m_Stats.m_CreatedAt)
 		m_Stats.m_CreatedAt = time_timestamp();
 	ResetCombat();
@@ -365,6 +366,7 @@ bool CLocalProfile::Import(IStorage *pStorage, const char *pPassword)
 void CLocalProfile::LoadStats(IStorage *pStorage)
 {
 	m_Stats = SStats{};
+	m_MapFinishIndexValid = false;
 	m_Dirty = false;
 	m_LastTick = 0;
 #if defined(CONF_FAMILY_WINDOWS)
@@ -636,9 +638,11 @@ const char *CLocalProfile::MostPlayedServer(uint64_t &Seconds) const
 
 void CLocalProfile::RecordMapFinish(IStorage *pStorage, const char *pMap, int Points)
 {
-	if(!m_aId[0] || !pMap[0] || Points < 0 || HasCreditedMap(pMap))
+	if(!m_aId[0] || !pMap[0] || Points < 0)
 		return;
 	const SHA256_DIGEST Hash = sha256(pMap, str_length(pMap));
+	if(HasCreditedMap(Hash))
+		return;
 	for(auto &Finish : m_Stats.m_aMapFinishes)
 	{
 		if(Finish.m_Points != 0)
@@ -646,6 +650,7 @@ void CLocalProfile::RecordMapFinish(IStorage *pStorage, const char *pMap, int Po
 		Finish.m_NameHash = Hash;
 		// Zero is reserved for an unused entry in existing profiles.
 		Finish.m_Points = Points > 0 ? Points : -1;
+		m_MapFinishIndexValid = false;
 		if(Points > 0)
 			RecordPointAward(pStorage, pMap, Points, true);
 		else
@@ -662,35 +667,47 @@ bool CLocalProfile::HasCreditedMap(const char *pMap) const
 	return HasCreditedMap(sha256(pMap, str_length(pMap)));
 }
 
-bool CLocalProfile::HasCreditedMap(const SHA256_DIGEST &Hash) const
+namespace
 {
+	bool MapHashLess(const SHA256_DIGEST &Left, const SHA256_DIGEST &Right)
+	{
+		return sha256_comp(Left, Right) < 0;
+	}
+}
+
+void CLocalProfile::UpdateMapFinishIndex() const
+{
+	if(m_MapFinishIndexValid)
+		return;
+	m_vMapFinishHashes.clear();
+	m_MapFinishPoints = 0;
 	for(const auto &Finish : m_Stats.m_aMapFinishes)
 	{
 		if(Finish.m_Points == 0)
 			break;
-		if(Finish.m_NameHash == Hash)
-			return true;
+		m_vMapFinishHashes.push_back(Finish.m_NameHash);
+		m_MapFinishPoints += std::max(0, Finish.m_Points);
 	}
-	return false;
+	std::sort(m_vMapFinishHashes.begin(), m_vMapFinishHashes.end(), MapHashLess);
+	m_MapFinishIndexValid = true;
+}
+
+bool CLocalProfile::HasCreditedMap(const SHA256_DIGEST &Hash) const
+{
+	UpdateMapFinishIndex();
+	return std::binary_search(m_vMapFinishHashes.begin(), m_vMapFinishHashes.end(), Hash, MapHashLess);
 }
 
 uint64_t CLocalProfile::MapPoints() const
 {
-	uint64_t Points = 0;
-	for(const auto &Finish : m_Stats.m_aMapFinishes)
-	{
-		if(Finish.m_Points == 0)
-			break;
-		Points += std::max(0, Finish.m_Points);
-	}
-	return Points;
+	UpdateMapFinishIndex();
+	return m_MapFinishPoints;
 }
 
 size_t CLocalProfile::MapFinishCount() const
 {
-	return std::find_if(std::begin(m_Stats.m_aMapFinishes), std::end(m_Stats.m_aMapFinishes), [](const auto &Finish) {
-		return Finish.m_Points == 0;
-	}) - std::begin(m_Stats.m_aMapFinishes);
+	UpdateMapFinishIndex();
+	return m_vMapFinishHashes.size();
 }
 
 const CLocalProfile::SPointAward *CLocalProfile::PointAward(size_t NewestFirst) const
