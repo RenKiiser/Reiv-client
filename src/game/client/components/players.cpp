@@ -541,8 +541,9 @@ void CPlayers::RenderHook(
 	float d = distance(Pos, HookPos);
 	vec2 Dir = normalize(Pos - HookPos);
 
+	const float HookAngle = angle(Dir) + pi;
 	Graphics()->TextureSet(GameClient()->m_GameSkin.m_SpriteHookHead);
-	Graphics()->QuadsSetRotation(angle(Dir) + pi);
+	Graphics()->QuadsSetRotation(HookAngle);
 	// render head
 	int QuadOffset = NUM_WEAPONS * 2 + 2;
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
@@ -581,16 +582,26 @@ void CPlayers::RenderHook(
 		++QuadOffset;
 		static IGraphics::SRenderSpriteInfo s_aHookChainRenderInfo[1024];
 		int HookChainCount = 0;
-		for(float f = 24; f < d && HookChainCount < 1024; f += 24, ++HookChainCount)
+		// The chain sprite is 24x16; a 16-unit margin covers every rotation.
+		// Retain the original link limit even if the preceding links are culled.
+		CScreenRect ChainScreen = Graphics()->GetScreen();
+		ChainScreen.Expand(16.0f);
+		for(float f = 24; f < d && f <= 24.0f * std::size(s_aHookChainRenderInfo); f += 24)
 		{
-			vec2 p = HookPos + Dir * f;
+			const vec2 p = HookPos + Dir * f;
+			if(!ChainScreen.Inside(p))
+				continue;
 			s_aHookChainRenderInfo[HookChainCount].m_Pos[0] = p.x;
 			s_aHookChainRenderInfo[HookChainCount].m_Pos[1] = p.y;
 			s_aHookChainRenderInfo[HookChainCount].m_Scale = 1;
-			s_aHookChainRenderInfo[HookChainCount].m_Rotation = angle(Dir) + pi;
+			s_aHookChainRenderInfo[HookChainCount].m_Rotation = HookAngle;
+			++HookChainCount;
 		}
-		Graphics()->TextureSet(GameClient()->m_GameSkin.m_SpriteHookChain);
-		Graphics()->RenderQuadContainerAsSpriteMultiple(m_WeaponEmoteQuadContainerIndex, QuadOffset, HookChainCount, s_aHookChainRenderInfo);
+		if(HookChainCount > 0)
+		{
+			Graphics()->TextureSet(GameClient()->m_GameSkin.m_SpriteHookChain);
+			Graphics()->RenderQuadContainerAsSpriteMultiple(m_WeaponEmoteQuadContainerIndex, QuadOffset, HookChainCount, s_aHookChainRenderInfo);
+		}
 	}
 	Graphics()->QuadsSetRotation(0);
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -1513,6 +1524,13 @@ void CPlayers::RenderDecorations(const CScreenRect &Screen, int64_t Now, int Id,
 	if(!Screen.Inside(Position))
 		return;
 
+	const float Fade = Controlled ? 1.0f : 1.0f - (Now - Visual.m_TrailStoppedAt) / Lifetime;
+	const float Alpha = Fade * g_Config.m_ClReivTrailsAlpha / 100.0f *
+			    (GameClient()->IsOtherTeam(Id) ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.0f);
+	// The graphics backend rounds vertex alpha to 8 bits.
+	if(Alpha * 255.0f + 0.5f < 1.0f)
+		return;
+
 	const int Style = g_Config.m_ClReivTrailsStyle == 2 ? 0 : g_Config.m_ClReivTrailsStyle;
 	const bool Smoke = Style == 1;
 	const bool Stars = Style == 3;
@@ -1527,9 +1545,6 @@ void CPlayers::RenderDecorations(const CScreenRect &Screen, int64_t Now, int Id,
 	else
 		Graphics()->TextureClear();
 
-	const float Fade = Controlled ? 1.0f : 1.0f - (Now - Visual.m_TrailStoppedAt) / Lifetime;
-	const float Alpha = Fade * g_Config.m_ClReivTrailsAlpha / 100.0f *
-			    (GameClient()->IsOtherTeam(Id) ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.0f);
 	const auto Start = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClReivTrailColor));
 	const auto End = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClReivTrailEndColor));
 	struct SRibbonPoint
@@ -1560,11 +1575,19 @@ void CPlayers::RenderDecorations(const CScreenRect &Screen, int64_t Now, int Id,
 				aRibbon[NumPoints++] = {Point.m_Pos, {}, Color, Size};
 			continue;
 		}
+		if(Color.a * 255.0f + 0.5f < 1.0f)
+			continue;
 		const float Phase = static_cast<float>(Point.m_Time % (37 * time_freq())) / time_freq() * 8.0f;
 		const float Drift = Smoke ? 15.0f * Age : 0.0f;
 		const vec2 At = Point.m_Pos + vec2(std::sin(Phase) * Size * 0.42f, -Drift);
 		const float Radius = Size * (Smoke ? 1.40f + Age * 0.85f : Stars ? 0.67f + 0.40f * std::abs(std::sin(Phase)) :
 										   0.45f);
+		// Expand by the square's maximum rotated half-diagonal, not just
+		// its center, to keep visible smoke/sparkles at the screen edge.
+		CScreenRect ParticleScreen = Screen;
+		ParticleScreen.Expand(Radius * 1.415f);
+		if(!ParticleScreen.Inside(At))
+			continue;
 		Graphics()->SetColor(Color);
 		Graphics()->QuadsSetRotation(Smoke || Stars ? Phase : 0.0f);
 		const IGraphics::CQuadItem Item(At.x - Radius, At.y - Radius, Radius * 2.0f, Radius * 2.0f);
@@ -1600,6 +1623,17 @@ void CPlayers::RenderDecorations(const CScreenRect &Screen, int64_t Now, int Id,
 		{
 			const auto &A = aRibbon[I - 1];
 			const auto &B = aRibbon[I];
+			if(std::max(A.m_Color.a, B.m_Color.a) * 255.0f + 0.5f < 1.0f)
+				continue;
+			// Test the entire outer band, including the miter and glow.
+			// Do not remove points before smoothing: that would change turns.
+			const vec2 ExtentA(std::abs(A.m_Edge.x) * Outer, std::abs(A.m_Edge.y) * Outer);
+			const vec2 ExtentB(std::abs(B.m_Edge.x) * Outer, std::abs(B.m_Edge.y) * Outer);
+			if((A.m_Position.x + ExtentA.x < Screen.m_TopLeft.x && B.m_Position.x + ExtentB.x < Screen.m_TopLeft.x) ||
+				(A.m_Position.x - ExtentA.x > Screen.m_BottomRight.x && B.m_Position.x - ExtentB.x > Screen.m_BottomRight.x) ||
+				(A.m_Position.y + ExtentA.y < Screen.m_TopLeft.y && B.m_Position.y + ExtentB.y < Screen.m_TopLeft.y) ||
+				(A.m_Position.y - ExtentA.y > Screen.m_BottomRight.y && B.m_Position.y - ExtentB.y > Screen.m_BottomRight.y))
+				continue;
 			const auto Band = [&](float Left, float Right, float LeftAlpha, float RightAlpha) {
 				Graphics()->SetColor4(A.m_Color.WithMultipliedAlpha(LeftAlpha), A.m_Color.WithMultipliedAlpha(RightAlpha),
 					B.m_Color.WithMultipliedAlpha(RightAlpha), B.m_Color.WithMultipliedAlpha(LeftAlpha));
