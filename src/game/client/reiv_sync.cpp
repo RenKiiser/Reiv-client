@@ -2027,6 +2027,7 @@ void CReivSync::Tick(IHttp *pHttp, const char *pNickname)
 	if(m_Dirty && !m_QueueCheckpoint.valid() && Monotonic >= m_NextQueueCheckpoint)
 	{
 		m_NextQueueCheckpoint = Monotonic + 5 * time_freq();
+#if defined(CONF_FAMILY_WINDOWS)
 		try
 		{
 			m_QueueCheckpoint = std::async(std::launch::async, [pStorage = m_pStorage, Path = m_File + ".queue", State = m_State, Queue = m_vQueue] {
@@ -2038,6 +2039,12 @@ void CReivSync::Tick(IHttp *pHttp, const char *pNickname)
 		{
 			m_Status = "Could not start Reiv statistics checkpoint";
 		}
+#else
+		m_QueueCheckpoint = std::async(std::launch::async, [pStorage = m_pStorage, Path = m_File + ".queue", State = m_State, Queue = m_vQueue] {
+			return Write(pStorage, Path, &State, sizeof(State), Queue.data(), Queue.size() * sizeof(SEvent));
+		});
+		m_Dirty = false;
+#endif
 	}
 
 	m_Nickname = pNickname;
