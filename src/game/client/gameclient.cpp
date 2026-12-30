@@ -5663,16 +5663,17 @@ void CGameClient::SnapCollectEntities()
 {
 	int NumSnapItems = Client()->SnapNumItems(IClient::SNAP_CURRENT);
 
-	std::vector<CSnapEntities> vItemData;
-	std::vector<CSnapEntities> vItemEx;
+	// Keep capacity across snapshots and collect the base entities directly in the output.
+	m_vSnapEntities.clear();
+	m_vSnapEntitiesEx.clear();
 
 	for(int Index = 0; Index < NumSnapItems; Index++)
 	{
 		const IClient::CSnapItem Item = Client()->SnapGetItem(IClient::SNAP_CURRENT, Index);
 		if(Item.m_Type == NETOBJTYPE_ENTITYEX)
-			vItemEx.push_back({Item, nullptr});
+			m_vSnapEntitiesEx.push_back({Item, nullptr});
 		else if(Item.m_Type == NETOBJTYPE_PICKUP || Item.m_Type == NETOBJTYPE_DDNETPICKUP || Item.m_Type == NETOBJTYPE_LASER || Item.m_Type == NETOBJTYPE_DDNETLASER || Item.m_Type == NETOBJTYPE_PROJECTILE || Item.m_Type == NETOBJTYPE_DDRACEPROJECTILE || Item.m_Type == NETOBJTYPE_DDNETPROJECTILE)
-			vItemData.push_back({Item, nullptr});
+			m_vSnapEntities.push_back({Item, nullptr});
 	}
 
 	// sort by id
@@ -5685,24 +5686,24 @@ void CGameClient::SnapCollectEntities()
 		}
 	};
 
-	std::sort(vItemData.begin(), vItemData.end(), CEntComparer());
-	std::sort(vItemEx.begin(), vItemEx.end(), CEntComparer());
+	std::sort(m_vSnapEntities.begin(), m_vSnapEntities.end(), CEntComparer());
+	std::sort(m_vSnapEntitiesEx.begin(), m_vSnapEntitiesEx.end(), CEntComparer());
 
-	// merge extended items with items they belong to
-	m_vSnapEntities.clear();
-
+	// Attach extended data in place, keeping exactly the same sorted entity order.
 	size_t IndexEx = 0;
-	for(const CSnapEntities &Ent : vItemData)
+	for(CSnapEntities &Ent : m_vSnapEntities)
 	{
-		while(IndexEx < vItemEx.size() && vItemEx[IndexEx].m_Item.m_Id < Ent.m_Item.m_Id)
+		while(IndexEx < m_vSnapEntitiesEx.size() && m_vSnapEntitiesEx[IndexEx].m_Item.m_Id < Ent.m_Item.m_Id)
 			IndexEx++;
 
 		const CNetObj_EntityEx *pDataEx = nullptr;
-		if(IndexEx < vItemEx.size() && vItemEx[IndexEx].m_Item.m_Id == Ent.m_Item.m_Id)
-			pDataEx = (const CNetObj_EntityEx *)vItemEx[IndexEx].m_Item.m_pData;
+		if(IndexEx < m_vSnapEntitiesEx.size() && m_vSnapEntitiesEx[IndexEx].m_Item.m_Id == Ent.m_Item.m_Id)
+			pDataEx = (const CNetObj_EntityEx *)m_vSnapEntitiesEx[IndexEx].m_Item.m_pData;
 
-		m_vSnapEntities.push_back({Ent.m_Item, pDataEx});
+		Ent.m_pDataEx = pDataEx;
 	}
+	// Do not keep borrowed snapshot pointers in the scratch buffer.
+	m_vSnapEntitiesEx.clear();
 }
 
 void CGameClient::OnSaveCodeNetMessage(const CNetMsg_Sv_SaveCode *pMsg)
