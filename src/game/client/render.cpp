@@ -277,7 +277,10 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 {
 	vec2 Direction = Dir;
 	vec2 Position = Pos;
-	const bool IsBot = pInfo->m_aSixup[g_Config.m_ClDummy].m_BotTexture.IsValid();
+	const auto &Sixup = pInfo->m_aSixup[g_Config.m_ClDummy];
+	const bool IsBot = Sixup.m_BotTexture.IsValid();
+	const float AnimScale = pInfo->m_Size * 1.0f / 64.0f;
+	const float BaseSize = pInfo->m_Size;
 
 	// first pass we draw the outline
 	// second pass we draw the filling
@@ -287,8 +290,6 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 
 		for(int Filling = 0; Filling < 2; Filling++)
 		{
-			float AnimScale = pInfo->m_Size * 1.0f / 64.0f;
-			float BaseSize = pInfo->m_Size;
 			if(Filling == 1)
 			{
 				vec2 BodyPos = Position + vec2(pAnim->GetBody()->m_X, pAnim->GetBody()->m_Y) * AnimScale;
@@ -306,12 +307,8 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 					Graphics()->SelectSprite7(client_data7::SPRITE_TEE_BOT_BACKGROUND);
 					Item = BotItem;
 					Graphics()->QuadsDraw(&Item, 1);
-					Graphics()->QuadsEnd();
+					// Foreground and glow use the same texture and batch.
 
-					// draw bot visuals (foreground)
-					Graphics()->TextureSet(pInfo->m_aSixup[g_Config.m_ClDummy].m_BotTexture);
-					Graphics()->QuadsBegin();
-					Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
 					Graphics()->SelectSprite7(client_data7::SPRITE_TEE_BOT_FOREGROUND);
 					Item = BotItem;
 					Graphics()->QuadsDraw(&Item, 1);
@@ -337,7 +334,18 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				}
 
 				// draw body (behind marking)
-				const IGraphics::CTextureHandle &BodyTexture = pInfo->m_aSixup[g_Config.m_ClDummy].PartTexture(protocol7::SKINPART_BODY);
+				const IGraphics::CTextureHandle &BodyTexture = Sixup.PartTexture(protocol7::SKINPART_BODY);
+				const IGraphics::CTextureHandle &MarkingTexture = Sixup.PartTexture(protocol7::SKINPART_MARKING);
+				const bool DrawMarking = MarkingTexture.IsValid() && !OutLine;
+				const auto DrawBodyFront = [&] {
+					Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
+					for(int t = 0; t < 2; t++)
+					{
+						Graphics()->SelectSprite7(t == 0 ? client_data7::SPRITE_TEE_BODY_SHADOW : client_data7::SPRITE_TEE_BODY_UPPER_OUTLINE);
+						Item = BodyItem;
+						Graphics()->QuadsDraw(&Item, 1);
+					}
+				};
 				Graphics()->TextureSet(BodyTexture);
 				Graphics()->QuadsBegin();
 				Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
@@ -353,6 +361,9 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				}
 				Item = BodyItem;
 				Graphics()->QuadsDraw(&Item, 1);
+				// With no marking between them, all body fill sprites share a batch.
+				if(!OutLine && !DrawMarking)
+					DrawBodyFront();
 				Graphics()->QuadsEnd();
 
 				const auto &BodyMask = pInfo->m_aSixup[g_Config.m_ClDummy].m_aOutlineMasks[protocol7::SKINPART_BODY];
@@ -368,8 +379,7 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				}
 
 				// draw marking
-				const IGraphics::CTextureHandle &MarkingTexture = pInfo->m_aSixup[g_Config.m_ClDummy].PartTexture(protocol7::SKINPART_MARKING);
-				if(MarkingTexture.IsValid() && !OutLine)
+				if(DrawMarking)
 				{
 					Graphics()->TextureSet(MarkingTexture);
 					Graphics()->QuadsBegin();
@@ -382,37 +392,31 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 					Graphics()->QuadsEnd();
 				}
 
-				// draw body (in front of marking)
-				if(!OutLine)
+				// Draw the upper body after the marking, if there was one.
+				if(DrawMarking)
 				{
 					Graphics()->TextureSet(BodyTexture);
 					Graphics()->QuadsBegin();
 					Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
-					Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
-					for(int t = 0; t < 2; t++)
-					{
-						Graphics()->SelectSprite7(t == 0 ? client_data7::SPRITE_TEE_BODY_SHADOW : client_data7::SPRITE_TEE_BODY_UPPER_OUTLINE);
-						Item = BodyItem;
-						Graphics()->QuadsDraw(&Item, 1);
-					}
+					DrawBodyFront();
 					Graphics()->QuadsEnd();
 				}
 
-				// draw eyes
-				Graphics()->TextureSet(pInfo->m_aSixup[g_Config.m_ClDummy].PartTexture(protocol7::SKINPART_EYES));
-				Graphics()->QuadsBegin();
-				Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
-				if(IsBot)
+				// Eyes have no outline pass.
+				if(!OutLine)
 				{
-					Graphics()->SetColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_BotColor.WithAlpha(Alpha));
-					Emote = EMOTE_SURPRISE;
-				}
-				else
-				{
-					Graphics()->SetColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_EYES].WithAlpha(Alpha));
-				}
-				if(Pass == 1)
-				{
+					Graphics()->TextureSet(pInfo->m_aSixup[g_Config.m_ClDummy].PartTexture(protocol7::SKINPART_EYES));
+					Graphics()->QuadsBegin();
+					Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
+					if(IsBot)
+					{
+						Graphics()->SetColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_BotColor.WithAlpha(Alpha));
+						Emote = EMOTE_SURPRISE;
+					}
+					else
+					{
+						Graphics()->SetColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_EYES].WithAlpha(Alpha));
+					}
 					switch(Emote)
 					{
 					case EMOTE_PAIN:
@@ -437,8 +441,8 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 					vec2 Offset = vec2(Direction.x * 0.125f, -0.05f + Direction.y * 0.10f) * BaseSize;
 					IGraphics::CQuadItem QuadItem(BodyPos.x + Offset.x, BodyPos.y + Offset.y, EyeScale, h);
 					Graphics()->QuadsDraw(&QuadItem, 1);
+					Graphics()->QuadsEnd();
 				}
-				Graphics()->QuadsEnd();
 
 				// draw xmas hat
 				if(!OutLine && pInfo->m_aSixup[g_Config.m_ClDummy].m_HatTexture.IsValid())
@@ -524,6 +528,13 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 	vec2 Position = Pos;
 
 	const CSkin::CSkinTextures *pSkinTextures = pInfo->m_CustomColoredSkin ? &pInfo->m_ColorableRenderSkin : &pInfo->m_OriginalRenderSkin;
+	float AnimScale, BaseSize;
+	GetRenderTeeAnimScaleAndBaseSize(pInfo, AnimScale, BaseSize);
+	const vec2 BodyPos = Position + vec2(pAnim->GetBody()->m_X, pAnim->GetBody()->m_Y) * AnimScale;
+	float BodyScale;
+	GetRenderTeeBodyScale(BaseSize, BodyScale);
+	const float FootScaleX = BaseSize / 64.f;
+	const float FootScaleY = (BaseSize / 2) / 32.f;
 
 	// first pass we draw the outline
 	// second pass we draw the filling
@@ -533,17 +544,12 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 
 		for(int Filling = 0; Filling < 2; Filling++)
 		{
-			float AnimScale, BaseSize;
-			GetRenderTeeAnimScaleAndBaseSize(pInfo, AnimScale, BaseSize);
 			if(Filling == 1)
 			{
 				Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
 
 				// draw body
 				Graphics()->SetColor(pInfo->m_ColorBody.r, pInfo->m_ColorBody.g, pInfo->m_ColorBody.b, Alpha);
-				vec2 BodyPos = Position + vec2(pAnim->GetBody()->m_X, pAnim->GetBody()->m_Y) * AnimScale;
-				float BodyScale;
-				GetRenderTeeBodyScale(BaseSize, BodyScale);
 				Graphics()->TextureSet(OutLine == 1 ? pSkinTextures->m_BodyOutline : pSkinTextures->m_Body);
 				Graphics()->RenderQuadContainerAsSprite(m_TeeQuadContainerIndex, OutLine, BodyPos.x, BodyPos.y, BodyScale, BodyScale);
 
@@ -598,9 +604,6 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 			// draw feet
 			const CAnimKeyframe *pFoot = Filling ? pAnim->GetFrontFoot() : pAnim->GetBackFoot();
 
-			float w = BaseSize;
-			float h = BaseSize / 2;
-
 			int QuadOffset = 7;
 			if(Dir.x < 0 && pInfo->m_FeetFlipped)
 			{
@@ -623,12 +626,12 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 
 			Graphics()->TextureSet(OutLine == 1 ? pSkinTextures->m_FeetOutline : pSkinTextures->m_Feet);
 			const vec2 FootPos = Position + vec2(pFoot->m_X, pFoot->m_Y) * AnimScale;
-			Graphics()->RenderQuadContainerAsSprite(m_TeeQuadContainerIndex, QuadOffset, FootPos.x, FootPos.y, w / 64.f, h / 32.f);
+			Graphics()->RenderQuadContainerAsSprite(m_TeeQuadContainerIndex, QuadOffset, FootPos.x, FootPos.y, FootScaleX, FootScaleY);
 			if(OutLine && pInfo->m_FreezeOutline.a > 0.0f && pInfo->m_OriginalRenderSkin.m_FeetOutlineMask.IsValid())
 			{
 				Graphics()->TextureSet(pInfo->m_OriginalRenderSkin.m_FeetOutlineMask);
 				Graphics()->SetColor(pInfo->m_FreezeOutline.WithMultipliedAlpha(Alpha));
-				Graphics()->RenderQuadContainerAsSprite(m_TeeQuadContainerIndex, QuadOffset, FootPos.x, FootPos.y, w / 64.f, h / 32.f);
+				Graphics()->RenderQuadContainerAsSprite(m_TeeQuadContainerIndex, QuadOffset, FootPos.x, FootPos.y, FootScaleX, FootScaleY);
 			}
 		}
 	}

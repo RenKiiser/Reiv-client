@@ -623,20 +623,41 @@ void CEffects::RenderAtmosphere()
 	auto *pGraphics = Graphics();
 	if(!g_Config.m_ClReivFluid || (Focus && g_Config.m_ClReivFocusEffects) || !pGraphics->IsConfigModernAPI() || !pGraphics->IsQuadBufferingEnabled())
 		return;
+	const float Duration = time_freq() * static_cast<float>(g_Config.m_ClReivFluidTime);
+	const float Style = g_Config.m_ClReivFluidStyle / 3.0f;
+	bool Drawing = false;
 	for(const auto &Wave : m_aFluidWaves)
 	{
-		const float T = (Now - Wave.m_At) * 1000.0f / (time_freq() * static_cast<float>(g_Config.m_ClReivFluidTime));
-		if(!Wave.m_At || T >= 1.0f || !Screen.Inside(Wave.m_Pos))
+		if(!Wave.m_At)
+			continue;
+		const float T = (Now - Wave.m_At) * 1000.0f / Duration;
+		if(T >= 1.0f)
 			continue;
 		const float Radius = g_Config.m_ClReivFluidRadius * (0.25f + 0.75f * std::min(1.0f, T * g_Config.m_ClReivFluidSpeed / 100.0f));
-		pGraphics->TextureClear();
-		pGraphics->QuadsBegin();
-		pGraphics->SetColor(T, g_Config.m_ClReivFluidStyle / 3.0f, 0.0f, Wave.m_Alpha * g_Config.m_ClReivFluidStrength / 100.0f);
-		pGraphics->QuadsSetSubset(-14.0f, 0.0f, -13.0f, 1.0f);
+		// The expanding ring can be visible even if its center is offscreen.
+		CScreenRect WaveScreen = Screen;
+		WaveScreen.Expand(Radius);
+		if(!WaveScreen.Inside(Wave.m_Pos))
+			continue;
+		const float Strength = Wave.m_Alpha * g_Config.m_ClReivFluidStrength / 100.0f;
+		// Age and strength are encoded as 8-bit vertex colors. These
+		// extremes produce zero fragment alpha in the fluid shader.
+		if(Strength * 255.0f + 0.5f < 1.0f || T * 255.0f + 0.5f >= 255.0f)
+			continue;
+		if(!Drawing)
+		{
+			pGraphics->TextureClear();
+			pGraphics->QuadsBegin();
+			pGraphics->QuadsSetSubset(-14.0f, 0.0f, -13.0f, 1.0f);
+			Drawing = true;
+		}
+		// Colors are stored per vertex, so all waves share one batch.
+		pGraphics->SetColor(T, Style, 0.0f, Strength);
 		const IGraphics::CQuadItem Quad(Wave.m_Pos.x - Radius, Wave.m_Pos.y - Radius, Radius * 2.0f, Radius * 2.0f);
 		pGraphics->QuadsDrawTL(&Quad, 1);
-		pGraphics->QuadsEnd();
 	}
+	if(Drawing)
+		pGraphics->QuadsEnd();
 }
 
 void CEffects::RenderWeather(bool Foreground)
