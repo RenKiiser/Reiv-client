@@ -101,6 +101,20 @@ namespace
 			Append(Plain.c_str());
 	}
 
+	// Chat sequence numbers are assigned consecutively when appending to the deque.
+	// Clearing history removes all entries; coalescing messages keeps their sequence.
+	template<typename T>
+	auto FindChatLineBySequence(T &Lines, uint64_t Sequence)
+	{
+		if(Lines.empty())
+			return Lines.end();
+		const uint64_t Offset = Sequence - Lines.front().m_Sequence;
+		if(Offset >= Lines.size())
+			return Lines.end();
+		auto It = Lines.begin() + static_cast<typename T::difference_type>(Offset);
+		return It->m_Sequence == Sequence ? It : Lines.end();
+	}
+
 	struct SGameChatPopup
 	{
 		uint64_t m_Sequence = 0;
@@ -908,10 +922,8 @@ void CChat::SendGameChatReplyAnnotation(CLine &Message)
 {
 	if(!Message.m_GameChatPendingReplyTargetSequence || !Message.m_GameChatObserved || Message.m_pGameChatReply || time_get() < Message.m_GameChatReplyRetryAt)
 		return;
-	const auto Target = std::find_if(std::begin(m_aLines), std::end(m_aLines), [&](const CLine &Candidate) {
-		return Candidate.m_Initialized && Candidate.m_Sequence == Message.m_GameChatPendingReplyTargetSequence && Candidate.m_GameChatEligible && Candidate.m_GameChatObserved;
-	});
-	if(Target == std::end(m_aLines))
+	const auto Target = FindChatLineBySequence(m_aLines, Message.m_GameChatPendingReplyTargetSequence);
+	if(Target == m_aLines.end() || !Target->m_Initialized || !Target->m_GameChatEligible || !Target->m_GameChatObserved)
 		return;
 	CJsonStringWriter Json;
 	Json.BeginObject();
@@ -1143,10 +1155,8 @@ void CChat::PollGameChatLinks()
 CUi::EPopupMenuFunctionResult CChat::PopupGameChatContext(void *pContext, CUIRect View, bool Active)
 {
 	CChat *pChat = static_cast<CChat *>(pContext);
-	const auto Line = std::find_if(std::begin(pChat->m_aLines), std::end(pChat->m_aLines), [](const CLine &Candidate) {
-		return Candidate.m_Initialized && Candidate.m_Sequence == g_GameChatPopup.m_Sequence && Candidate.m_GameChatEligible;
-	});
-	if(Line == std::end(pChat->m_aLines))
+	const auto Line = FindChatLineBySequence(pChat->m_aLines, g_GameChatPopup.m_Sequence);
+	if(Line == pChat->m_aLines.end() || !Line->m_Initialized || !Line->m_GameChatEligible)
 		return CUi::POPUP_CLOSE_CURRENT;
 	CUIRect Row;
 	View.HSplitTop(22.0f, &Row, &View);
@@ -1206,10 +1216,8 @@ CUi::EPopupMenuFunctionResult CChat::PopupGameChatContext(void *pContext, CUIRec
 		Props.m_BorderColor = ReivStyle::VIOLET.WithAlpha(0.30f);
 		pChat->Ui()->DoPopupMenu(&s_GameChatReactionPickerId, View.x, View.y, 245.0f, 218.0f, pChat, [](void *pContext, CUIRect Box, bool) {
 				auto *pSelf = static_cast<CChat *>(pContext);
-				const auto It = std::find_if(std::begin(pSelf->m_aLines), std::end(pSelf->m_aLines), [](const CLine &Line) {
-					return Line.m_Initialized && Line.m_Sequence == g_GameChatPopup.m_Sequence && Line.m_GameChatEligible;
-				});
-				if(It == std::end(pSelf->m_aLines))
+				const auto It = FindChatLineBySequence(pSelf->m_aLines, g_GameChatPopup.m_Sequence);
+				if(It == pSelf->m_aLines.end() || !It->m_Initialized || !It->m_GameChatEligible)
 					return CUi::POPUP_CLOSE_CURRENT;
 				CUIRect Search;
 				Box.HSplitTop(23.0f, &Search, &Box);
@@ -1622,7 +1630,7 @@ void CChat::AddLineWithTranslation(int ClientId, int Team, const char *pLine, bo
 		str_comp(CurrentLine.m_aOriginalText, m_GameChatPendingLine.c_str()) == 0)
 	{
 		CurrentLine.m_GameChatPendingReplyTargetSequence = m_GameChatAwaitingEchoTargetSequence;
-		const auto Target = std::find_if(m_aLines.begin(), m_aLines.end(), [&](const CLine &Candidate) { return Candidate.m_Sequence == m_GameChatAwaitingEchoTargetSequence; });
+		const auto Target = FindChatLineBySequence(m_aLines, m_GameChatAwaitingEchoTargetSequence);
 		if(Target != m_aLines.end())
 		{
 			const std::string Quote = std::string(Target->m_aName) + ": " + Target->m_aOriginalText;
@@ -1956,10 +1964,8 @@ void CChat::DrawWorldBubble(const SBubble &Bubble, vec2 Position, float Alpha, f
 	const CLine *pTranslated = nullptr;
 	if(g_Config.m_ClReivChatTranslate)
 	{
-		const auto It = std::lower_bound(m_aLines.begin(), m_aLines.end(), Bubble.m_Sequence, [](const CLine &Candidate, uint64_t Sequence) {
-			return Candidate.m_Sequence < Sequence;
-		});
-		if(It != m_aLines.end() && It->m_Sequence == Bubble.m_Sequence &&
+		const auto It = FindChatLineBySequence(m_aLines, Bubble.m_Sequence);
+		if(It != m_aLines.end() &&
 			It->m_CachedTranslationLanguage == g_Config.m_ClReivChatLanguage && It->m_aCachedTranslation[0])
 			pTranslated = &*It;
 	}
@@ -2316,10 +2322,8 @@ void CChat::PollTranslations()
 		const bool Changed = !Text.empty() && Text != Translation.m_Original;
 		if(Translation.m_LineSequence)
 		{
-			auto Line = std::find_if(std::begin(m_aLines), std::end(m_aLines), [&](const CLine &Item) {
-				return Item.m_Initialized && Item.m_Sequence == Translation.m_LineSequence;
-			});
-			if(Line != std::end(m_aLines))
+			auto Line = FindChatLineBySequence(m_aLines, Translation.m_LineSequence);
+			if(Line != m_aLines.end() && Line->m_Initialized)
 			{
 				Line->m_TranslationPending = false;
 				Line->m_TranslationAttempted = true;
