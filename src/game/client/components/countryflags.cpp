@@ -248,6 +248,8 @@ bool CCountryFlags::RenderRounded(int CountryCode, ColorRGBA Color, float X, flo
 		return Normals;
 	}();
 	vec2 LastOuter(X + Radius, Y), LastInner(X + Radius, Y + Feather);
+	vec2 PairStart = LastInner;
+	bool FirstEdge = true;
 	for(int Corner = 0; Corner < 4; ++Corner)
 	{
 		for(int i = 0; i <= Steps; ++i)
@@ -257,8 +259,16 @@ bool CCountryFlags::RenderRounded(int CountryCode, ColorRGBA Color, float X, flo
 			const vec2 Inner = aCenters[Corner] + Normal * (Radius - Feather);
 			Graphics()->SetColor4(Clear, Clear, Color, Color);
 			Draw(LastOuter, Outer, LastInner, Inner);
-			Graphics()->SetColor(Color);
-			Draw(LastInner, Inner, Center, Center);
+			// Pack two adjacent fan triangles into one quad. The freeform
+			// diagonal runs from vertex 0 to 3 (LastInner to Center).
+			if(FirstEdge)
+				PairStart = LastInner;
+			else
+			{
+				Graphics()->SetColor(Color);
+				Draw(LastInner, Inner, PairStart, Center);
+			}
+			FirstEdge = !FirstEdge;
 			LastOuter = Outer;
 			LastInner = Inner;
 		}
