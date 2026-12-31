@@ -870,7 +870,7 @@ void CReivSync::Handle(IHttp *pHttp)
 			m_pDirectory->Abort();
 		m_pSocialWatch.reset();
 		m_pDirectory.reset();
-		m_vSocialPlayers.clear();
+		ClearSocialPlayers();
 		m_vIncomingFriendIds.clear();
 		m_vFriendRequestNotices.clear();
 		m_FriendNicknames.clear();
@@ -1048,7 +1048,7 @@ void CReivSync::Handle(IHttp *pHttp)
 				if(OnlineServers[Index].type == json_string)
 					m_vOnlineServers.emplace_back(static_cast<const char *>(OnlineServers[Index]));
 		std::vector<std::string> vIncomingIds;
-		m_vServerPeers.clear();
+		ClearServerPeers();
 		const auto &Peers = J["server_peers"];
 		if(J["peer_server"].type == json_string && m_PresenceAddress == static_cast<const char *>(J["peer_server"]) && Peers.type == json_array)
 		{
@@ -1089,7 +1089,8 @@ void CReivSync::Handle(IHttp *pHttp)
 				}
 			}
 		}
-		m_vSocialPlayers.clear();
+		RebuildServerPeerIndex();
+		ClearSocialPlayers();
 		const json_value &Players = J["players"];
 		if(Players.type == json_array)
 		{
@@ -1131,6 +1132,7 @@ void CReivSync::Handle(IHttp *pHttp)
 				Entry.m_SkinFeet = Appearance["feet"].type == json_integer ? Appearance["feet"].u.integer : 0;
 			}
 		}
+		RebuildVerifiedFriendIndex();
 		if(Players.type == json_array)
 			m_vIncomingFriendIds = std::move(vIncomingIds);
 		if(m_SocialActionInFlight)
@@ -1383,6 +1385,71 @@ void CReivSync::Handle(IHttp *pHttp)
 	}
 }
 
+void CReivSync::ClearServerPeers()
+{
+	m_ServerPeerIndex.clear();
+	m_vServerPeers.clear();
+}
+
+void CReivSync::RebuildServerPeerIndex()
+{
+	m_ServerPeerIndex.clear();
+	for(int Index = 0; Index < static_cast<int>(m_vServerPeers.size()); ++Index)
+	{
+		const auto &Peer = m_vServerPeers[Index];
+		const auto AddName = [&](const std::string &Name) {
+			auto [It, Inserted] = m_ServerPeerIndex.try_emplace(Name, Index);
+			// Main/dummy names from the same peer are not ambiguous.
+			if(!Inserted && It->second != Index)
+				It->second = -1;
+		};
+		AddName(Peer.m_GameName);
+		if(!Peer.m_DummyName.empty())
+			AddName(Peer.m_DummyName);
+	}
+}
+
+const CReivSync::SServerPeer *CReivSync::FindServerPeer(const char *pName) const
+{
+	const auto It = m_ServerPeerIndex.find(pName);
+	if(It == m_ServerPeerIndex.end() || It->second < 0)
+		return nullptr;
+	return &m_vServerPeers[It->second];
+}
+
+void CReivSync::ClearSocialPlayers()
+{
+	m_VerifiedFriendIndex.clear();
+	m_vSocialPlayers.clear();
+}
+
+void CReivSync::RebuildVerifiedFriendIndex()
+{
+	m_VerifiedFriendIndex.clear();
+	for(const auto &Friend : m_vSocialPlayers)
+	{
+		NETADDR Address;
+		if(Friend.m_ReivBadge && Friend.m_Online && Friend.m_Relation == "friend" &&
+			net_addr_from_str(&Address, Friend.m_Address.c_str()) == 0)
+			m_VerifiedFriendIndex.emplace(Friend.m_Name.c_str(), Address);
+	}
+}
+
+bool CReivSync::HasUniqueVerifiedFriend(const char *pName, const NETADDR &ServerAddress) const
+{
+	const auto [Begin, End] = m_VerifiedFriendIndex.equal_range(pName);
+	bool Found = false;
+	for(auto It = Begin; It != End; ++It)
+	{
+		if(net_addr_comp(&It->second, &ServerAddress) != 0)
+			continue;
+		if(Found)
+			return false;
+		Found = true;
+	}
+	return Found;
+}
+
 void CReivSync::SetPresence(const char *pAddress, const char *pName, const char *pGameName, const char *pDummyName, bool ConnectionLost, bool PetActive)
 {
 	m_PetActive = PetActive;
@@ -1395,7 +1462,7 @@ void CReivSync::SetPresence(const char *pAddress, const char *pName, const char 
 	const bool ChangedServer = m_PresenceAddress != pAddress;
 	if(ChangedServer)
 	{
-		m_vServerPeers.clear();
+		ClearServerPeers();
 		m_PetAction = -1;
 		m_PetActionTick = 0;
 		m_PetFinishTick = 0;
@@ -2015,7 +2082,8 @@ void CReivSync::Tick(IHttp *pHttp, const char *pNickname)
 			Player.m_Address.clear();
 			Player.m_Server.clear();
 		}
-		m_vServerPeers.clear();
+		ClearServerPeers();
+		m_VerifiedFriendIndex.clear();
 		m_LastSocial = 0;
 	}
 	if(!m_pStorage || m_StorageError)

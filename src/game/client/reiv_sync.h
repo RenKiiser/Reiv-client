@@ -181,6 +181,13 @@ private:
 	int m_PetFinishTick = 0;
 	std::vector<SSocialPlayer> m_vSocialPlayers, m_vDirectoryPlayers;
 	std::vector<SServerPeer> m_vServerPeers;
+	// Owned keys and vector indices avoid dangling references when presence is refreshed.
+	std::map<std::string, int, std::less<>> m_ServerPeerIndex;
+	std::multimap<std::string, NETADDR, std::less<>> m_VerifiedFriendIndex;
+	void ClearServerPeers();
+	void RebuildServerPeerIndex();
+	void ClearSocialPlayers();
+	void RebuildVerifiedFriendIndex();
 	std::vector<std::string> m_vIncomingFriendIds, m_vFriendRequestNotices;
 	std::shared_ptr<IHttpRequest> m_pDirectory;
 	std::string m_DirectoryQuery;
@@ -324,6 +331,8 @@ public:
 	const char *FriendDisplayName(const char *pId, const char *pName);
 	bool SetFriendNickname(const char *pId, const char *pNickname);
 	const auto &ServerPeers() const { return m_vServerPeers; }
+	const SServerPeer *FindServerPeer(const char *pName) const;
+	bool HasUniqueVerifiedFriend(const char *pName, const NETADDR &ServerAddress) const;
 	void SearchPlayers(const char *pQuery);
 	const auto &DirectoryPlayers() const { return m_vDirectoryPlayers; }
 	bool DirectoryReady() const { return m_DirectoryReady; }

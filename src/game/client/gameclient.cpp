@@ -376,15 +376,7 @@ const CReivSync::SServerPeer *CGameClient::ReivServerPeer(int ClientId) const
 	if(Client()->State() != IClient::STATE_ONLINE || ClientId < 0 || ClientId >= MAX_CLIENTS || !m_aClients[ClientId].m_Active)
 		return nullptr;
 	const char *pName = m_aClients[ClientId].m_aName;
-	const CReivSync::SServerPeer *pFound = nullptr;
-	for(const auto &Peer : m_LocalProfile.Sync().ServerPeers())
-	{
-		if(Peer.m_GameName != pName && (Peer.m_DummyName.empty() || Peer.m_DummyName != pName))
-			continue;
-		if(pFound)
-			return nullptr;
-		pFound = &Peer;
-	}
+	const auto *pFound = m_LocalProfile.Sync().FindServerPeer(pName);
 	if(!pFound)
 		return nullptr;
 	if(std::count_if(std::begin(m_aClients), std::end(m_aClients), [pName](const auto &Player) {
@@ -422,16 +414,7 @@ bool CGameClient::HasVerifiedReivBadge(int ClientId) const
 		return false;
 	const char *pName = m_aClients[ClientId].m_aName;
 	const NETADDR ServerAddress = Client()->ServerAddress();
-	int Matches = 0;
-	for(const auto &Friend : Sync.SocialPlayers())
-	{
-		NETADDR Address;
-		if(Friend.m_ReivBadge && Friend.m_Online && Friend.m_Relation == "friend" &&
-			str_comp(Friend.m_Name.c_str(), pName) == 0 && net_addr_from_str(&Address, Friend.m_Address.c_str()) == 0 &&
-			net_addr_comp(&Address, &ServerAddress) == 0)
-			++Matches;
-	}
-	if(Matches != 1)
+	if(!Sync.HasUniqueVerifiedFriend(pName, ServerAddress))
 		return false;
 	return std::count_if(std::begin(m_aClients), std::end(m_aClients), [pName](const auto &Player) {
 		return Player.m_Active && str_comp(Player.m_aName, pName) == 0;
