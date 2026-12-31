@@ -5109,47 +5109,42 @@ void CGameClient::HandlePredictedEvents(const int Tick)
 	const float Alpha = 1.0f;
 	const float Volume = 1.0f;
 
-	auto EventsIterator = m_PredictedWorld.m_PredictedEvents.begin();
-	while(EventsIterator != m_PredictedWorld.m_PredictedEvents.end())
+	auto &vEvents = m_PredictedWorld.m_PredictedEvents;
+	auto WriteIt = vEvents.begin();
+	for(auto ReadIt = vEvents.begin(); ReadIt != vEvents.end(); ++ReadIt)
 	{
-		if(!EventsIterator->m_Handled && EventsIterator->m_Tick <= Tick)
+		if(!ReadIt->m_Handled && ReadIt->m_Tick <= Tick)
 		{
-			if(EventsIterator->m_EventId == NETEVENTTYPE_SOUNDWORLD)
+			if(ReadIt->m_EventId == NETEVENTTYPE_SOUNDWORLD)
 			{
-				if(m_GameInfo.m_RaceSounds && ((EventsIterator->m_ExtraInfo == SOUND_GUN_FIRE && !g_Config.m_SndGun) || (EventsIterator->m_ExtraInfo == SOUND_PLAYER_PAIN_LONG && !g_Config.m_SndLongPain)))
-				{
-					EventsIterator = m_PredictedWorld.m_PredictedEvents.erase(EventsIterator);
+				if(m_GameInfo.m_RaceSounds && ((ReadIt->m_ExtraInfo == SOUND_GUN_FIRE && !g_Config.m_SndGun) || (ReadIt->m_ExtraInfo == SOUND_PLAYER_PAIN_LONG && !g_Config.m_SndLongPain)))
 					continue;
-				}
-				m_Sounds.PlayAt(CSounds::CHN_WORLD, EventsIterator->m_ExtraInfo, 1.0f, EventsIterator->m_Pos);
+				m_Sounds.PlayAt(CSounds::CHN_WORLD, ReadIt->m_ExtraInfo, 1.0f, ReadIt->m_Pos);
 			}
-			else if(EventsIterator->m_EventId == NETEVENTTYPE_EXPLOSION)
+			else if(ReadIt->m_EventId == NETEVENTTYPE_EXPLOSION)
 			{
-				m_Effects.Explosion(EventsIterator->m_Pos, Alpha);
+				m_Effects.Explosion(ReadIt->m_Pos, Alpha);
 			}
-			else if(EventsIterator->m_EventId == NETEVENTTYPE_HAMMERHIT)
+			else if(ReadIt->m_EventId == NETEVENTTYPE_HAMMERHIT)
 			{
-				m_Effects.HammerHit(EventsIterator->m_Pos, Alpha, Volume);
+				m_Effects.HammerHit(ReadIt->m_Pos, Alpha, Volume);
 			}
-			else if(EventsIterator->m_EventId == NETEVENTTYPE_DAMAGEIND)
+			else if(ReadIt->m_EventId == NETEVENTTYPE_DAMAGEIND)
 			{
-				m_Effects.DamageIndicator(EventsIterator->m_Pos, direction(EventsIterator->m_ExtraInfo / 256.0f), Alpha);
+				m_Effects.DamageIndicator(ReadIt->m_Pos, direction(ReadIt->m_ExtraInfo / 256.0f), Alpha);
 			}
 
-			EventsIterator->m_Handled = true;
-			++EventsIterator;
+			ReadIt->m_Handled = true;
+		}
+		else if(Tick - ReadIt->m_Tick > 3 * Client()->GameTickSpeed()) // 3 seconds
 			continue;
-		}
-		else if(Tick - EventsIterator->m_Tick > 3 * Client()->GameTickSpeed()) // 3 seconds
-		{
-			// remove too old events
-			EventsIterator = m_PredictedWorld.m_PredictedEvents.erase(EventsIterator);
-		}
-		else
-		{
-			++EventsIterator;
-		}
+
+		// Compact survivors in original order instead of shifting the vector on each removal.
+		if(WriteIt != ReadIt)
+			*WriteIt = std::move(*ReadIt);
+		++WriteIt;
 	}
+	vEvents.erase(WriteIt, vEvents.end());
 }
 
 void CGameClient::DetectStrongHook()
