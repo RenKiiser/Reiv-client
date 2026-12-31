@@ -31,6 +31,7 @@
 #include <game/version.h>
 
 #include <iterator>
+#include <numeric>
 
 static constexpr float FONT_SIZE = 10.0f;
 static constexpr float LINE_SPACING = 1.0f;
@@ -879,6 +880,7 @@ void CGameConsole::CInstance::SetSearching(bool Searching)
 void CGameConsole::CInstance::ClearSearch()
 {
 	m_vSearchMatches.clear();
+	m_vSearchMatchesByEntry.clear();
 	m_CurrentMatchIndex = -1;
 	m_Input.Clear();
 	m_aCurrentSearchString[0] = '\0';
@@ -896,6 +898,7 @@ void CGameConsole::CInstance::UpdateSearch()
 	str_copy(m_aCurrentSearchString, pSearchText);
 
 	m_vSearchMatches.clear();
+	m_vSearchMatchesByEntry.clear();
 	if(pSearchText[0] == '\0')
 	{
 		m_CurrentMatchIndex = -1;
@@ -981,6 +984,16 @@ void CGameConsole::CInstance::UpdateSearch()
 		if(MatchA.m_StartLine == MatchB.m_StartLine)
 			return MatchA.m_Pos < MatchB.m_Pos; // Make sure to keep position order
 		return MatchA.m_StartLine > MatchB.m_StartLine;
+	});
+
+	// Keep navigation order unchanged, but index the matches for each rendered entry.
+	// The backlog callback shifts all entry lines equally, so the index stays sorted.
+	m_vSearchMatchesByEntry.resize(m_vSearchMatches.size());
+	std::iota(m_vSearchMatchesByEntry.begin(), m_vSearchMatchesByEntry.end(), size_t{0});
+	std::sort(m_vSearchMatchesByEntry.begin(), m_vSearchMatchesByEntry.end(), [&](size_t A, size_t B) {
+		const int LineA = m_vSearchMatches[A].m_EntryLine;
+		const int LineB = m_vSearchMatches[B].m_EntryLine;
+		return LineA != LineB ? LineA < LineB : A < B;
 	});
 
 	if(!m_vSearchMatches.empty() && SearchChanged)
@@ -1552,14 +1565,21 @@ void CGameConsole::OnRender()
 
 			if(pConsole->m_Searching && pConsole->m_CurrentMatchIndex != -1)
 			{
-				std::vector<CInstance::SSearchMatch> vMatches;
-				std::copy_if(pConsole->m_vSearchMatches.begin(), pConsole->m_vSearchMatches.end(), std::back_inserter(vMatches), [&](const CInstance::SSearchMatch &Match) { return Match.m_EntryLine == LineNum + 1 - pEntry->m_LineCount; });
+				const int EntryLine = LineNum + 1 - pEntry->m_LineCount;
+				const auto &vMatches = pConsole->m_vSearchMatches;
+				const auto &vIndices = pConsole->m_vSearchMatchesByEntry;
+				const auto Begin = std::lower_bound(vIndices.begin(), vIndices.end(), EntryLine, [&](size_t Index, int Line) {
+					return vMatches[Index].m_EntryLine < Line;
+				});
+				const auto End = std::upper_bound(Begin, vIndices.end(), EntryLine, [&](int Line, size_t Index) {
+					return Line < vMatches[Index].m_EntryLine;
+				});
+				const auto &CurrentSelectedOccurrence = vMatches[pConsole->m_CurrentMatchIndex];
 
-				auto CurrentSelectedOccurrence = pConsole->m_vSearchMatches[pConsole->m_CurrentMatchIndex];
-
-				EntryCursor.m_vColorSplits.reserve(vMatches.size());
-				for(const auto &Match : vMatches)
+				EntryCursor.m_vColorSplits.reserve(End - Begin);
+				for(auto It = Begin; It != End; ++It)
 				{
+					const auto &Match = vMatches[*It];
 					bool IsSelected = CurrentSelectedOccurrence.m_EntryLine == Match.m_EntryLine && CurrentSelectedOccurrence.m_Pos == Match.m_Pos;
 					EntryCursor.m_vColorSplits.emplace_back(
 						Match.m_Pos,
