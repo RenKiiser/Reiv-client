@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 
 class CSortWrap
@@ -46,14 +47,44 @@ public:
 	bool operator()(int a, int b) { return (g_Config.m_BrSortOrder ? (m_pThis->*m_pfnSort)(b, a) : (m_pThis->*m_pfnSort)(a, b)); }
 };
 
-static bool MatchesPart(const char *a, const char *b)
+struct CServerSearchToken
 {
-	return str_utf8_find_nocase(a, b) != nullptr;
-}
+	std::string m_Text;
+	bool m_Exact;
 
-static bool MatchesExactly(const char *a, const char *b)
+	bool Matches(const char *pText) const
+	{
+		return m_Exact ? str_comp(pText, m_Text.c_str()) == 0 : str_utf8_find_nocase(pText, m_Text.c_str()) != nullptr;
+	}
+};
+
+template<size_t N>
+static std::vector<CServerSearchToken> ParseServerSearchTokens(const char (&aSearch)[N])
 {
-	return str_comp(a, &b[1]) == 0;
+	std::vector<CServerSearchToken> vTokens;
+	const char *pStr = aSearch;
+	char aToken[N];
+	char aTrimmed[N];
+	while((pStr = str_next_token(pStr, IServerBrowser::SEARCH_EXCLUDE_TOKEN, aToken, sizeof(aToken))))
+	{
+		str_copy(aTrimmed, str_utf8_skip_whitespaces(aToken));
+		str_utf8_trim_right(aTrimmed);
+		if(!aTrimmed[0])
+			continue;
+
+		const int Length = str_length(aTrimmed);
+		const bool Exact = aTrimmed[0] == '"' && aTrimmed[Length - 1] == '"';
+		if(Exact)
+		{
+			aTrimmed[Length - 1] = '\0';
+			vTokens.push_back({&aTrimmed[1], true});
+		}
+		else
+		{
+			vTokens.push_back({aTrimmed, false});
+		}
+	}
+	return vTokens;
 }
 
 static NETADDR CommunityAddressKey(const NETADDR &Addr)
@@ -451,6 +482,10 @@ void CServerBrowser::Filter()
 		Community.m_NumPlayers = 0;
 	}
 
+	// The search strings are the same for all servers in this pass.
+	const auto vFilterTokens = ParseServerSearchTokens(g_Config.m_BrFilterString);
+	const auto vExcludeTokens = ParseServerSearchTokens(g_Config.m_BrExcludeString);
+
 	// filter the servers
 	for(int ServerIndex = 0; ServerIndex < (int)m_vpServerlist.size(); ServerIndex++)
 	{
@@ -507,28 +542,10 @@ void CServerBrowser::Filter()
 			{
 				Info.m_QuickSearchHit = 0;
 
-				const char *pStr = g_Config.m_BrFilterString;
-				char aFilterStr[sizeof(g_Config.m_BrFilterString)];
-				char aFilterStrTrimmed[sizeof(g_Config.m_BrFilterString)];
-				while((pStr = str_next_token(pStr, IServerBrowser::SEARCH_EXCLUDE_TOKEN, aFilterStr, sizeof(aFilterStr))))
+				for(const auto &Token : vFilterTokens)
 				{
-					str_copy(aFilterStrTrimmed, str_utf8_skip_whitespaces(aFilterStr));
-					str_utf8_trim_right(aFilterStrTrimmed);
-
-					if(aFilterStrTrimmed[0] == '\0')
-					{
-						continue;
-					}
-					auto MatchesFn = MatchesPart;
-					const int FilterLen = str_length(aFilterStrTrimmed);
-					if(aFilterStrTrimmed[0] == '"' && aFilterStrTrimmed[FilterLen - 1] == '"')
-					{
-						aFilterStrTrimmed[FilterLen - 1] = '\0';
-						MatchesFn = MatchesExactly;
-					}
-
 					// match against server name
-					if(MatchesFn(Info.m_aName, aFilterStrTrimmed))
+					if(Token.Matches(Info.m_aName))
 					{
 						Info.m_QuickSearchHit |= IServerBrowser::QUICK_SERVERNAME;
 					}
@@ -536,8 +553,8 @@ void CServerBrowser::Filter()
 					// match against players
 					for(const auto &Client : Info.m_vClients)
 					{
-						if(MatchesFn(Client.m_aName, aFilterStrTrimmed) ||
-							MatchesFn(Client.m_aClan, aFilterStrTrimmed))
+						if(Token.Matches(Client.m_aName) ||
+							Token.Matches(Client.m_aClan))
 						{
 							if(g_Config.m_BrFilterConnectingPlayers &&
 								str_comp(Client.m_aName, "(connecting)") == 0 &&
@@ -551,7 +568,7 @@ void CServerBrowser::Filter()
 					}
 
 					// match against map
-					if(MatchesFn(Info.m_aMap, aFilterStrTrimmed))
+					if(Token.Matches(Info.m_aMap))
 					{
 						Info.m_QuickSearchHit |= IServerBrowser::QUICK_MAPNAME;
 					}
@@ -563,42 +580,24 @@ void CServerBrowser::Filter()
 
 			if(!Filtered && g_Config.m_BrExcludeString[0] != '\0')
 			{
-				const char *pStr = g_Config.m_BrExcludeString;
-				char aExcludeStr[sizeof(g_Config.m_BrExcludeString)];
-				char aExcludeStrTrimmed[sizeof(g_Config.m_BrExcludeString)];
-				while((pStr = str_next_token(pStr, IServerBrowser::SEARCH_EXCLUDE_TOKEN, aExcludeStr, sizeof(aExcludeStr))))
+				for(const auto &Token : vExcludeTokens)
 				{
-					str_copy(aExcludeStrTrimmed, str_utf8_skip_whitespaces(aExcludeStr));
-					str_utf8_trim_right(aExcludeStrTrimmed);
-
-					if(aExcludeStrTrimmed[0] == '\0')
-					{
-						continue;
-					}
-					auto MatchesFn = MatchesPart;
-					const int FilterLen = str_length(aExcludeStrTrimmed);
-					if(aExcludeStrTrimmed[0] == '"' && aExcludeStrTrimmed[FilterLen - 1] == '"')
-					{
-						aExcludeStrTrimmed[FilterLen - 1] = '\0';
-						MatchesFn = MatchesExactly;
-					}
-
 					// match against server name
-					if(MatchesFn(Info.m_aName, aExcludeStrTrimmed))
+					if(Token.Matches(Info.m_aName))
 					{
 						Filtered = true;
 						break;
 					}
 
 					// match against map
-					if(MatchesFn(Info.m_aMap, aExcludeStrTrimmed))
+					if(Token.Matches(Info.m_aMap))
 					{
 						Filtered = true;
 						break;
 					}
 
 					// match against gametype
-					if(MatchesFn(Info.m_aGameType, aExcludeStrTrimmed))
+					if(Token.Matches(Info.m_aGameType))
 					{
 						Filtered = true;
 						break;
