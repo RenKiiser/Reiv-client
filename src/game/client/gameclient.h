@@ -1015,6 +1015,7 @@ private:
 	std::unique_ptr<IMap> m_pMap;
 
 	std::vector<CSnapEntities> m_vSnapEntities;
+	std::vector<CSnapEntities> m_vSnapEntitiesEx; // Scratch storage reused between snapshots.
 	void SnapCollectEntities();
 
 	bool m_aDDRaceMsgSent[NUM_DUMMIES];
