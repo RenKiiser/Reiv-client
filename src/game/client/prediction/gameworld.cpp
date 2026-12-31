@@ -24,6 +24,47 @@
 #include <algorithm>
 #include <utility>
 
+namespace
+{
+// Cache the segment geometry shared by every candidate in a prediction query.
+class CPredictionSegment
+{
+	vec2 m_Start;
+	vec2 m_Delta;
+	float m_LengthSquared;
+	vec2 m_Min;
+	vec2 m_Max;
+
+public:
+	CPredictionSegment(vec2 Start, vec2 End) :
+		m_Start(Start),
+		m_Delta(End - Start),
+		m_LengthSquared(dot(m_Delta, m_Delta))
+	{
+		// Use the actual projected endpoint to account for floating-point rounding.
+		const vec2 ProjectedEnd = Start + m_Delta;
+		m_Min = vec2(std::min(Start.x, ProjectedEnd.x), std::min(Start.y, ProjectedEnd.y));
+		m_Max = vec2(std::max(Start.x, ProjectedEnd.x), std::max(Start.y, ProjectedEnd.y));
+	}
+
+	bool ClosestPoint(vec2 Target, float Radius, vec2 &Closest) const
+	{
+		if(!(m_LengthSquared > 0))
+			return false;
+		// Conservative broad phase; retain the exact distance comparison
+		// for all candidates near the boundary.
+		const float Limit = Radius + 1.0f;
+		if(m_Min.x - Target.x > Limit || Target.x - m_Max.x > Limit ||
+			m_Min.y - Target.y > Limit || Target.y - m_Max.y > Limit)
+			return false;
+		const vec2 AP = Target - m_Start;
+		const float t = dot(AP, m_Delta) / m_LengthSquared;
+		Closest = m_Start + m_Delta * std::clamp(t, 0.0f, 1.0f);
+		return true;
+	}
+};
+}
+
 //////////////////////////////////////////////////
 // game world
 //////////////////////////////////////////////////
@@ -78,7 +119,12 @@ int CGameWorld::FindEntities(vec2 Pos, float Radius, CEntity **ppEnts, int Max, 
 	int Num = 0;
 	for(CEntity *pEnt = m_apFirstEntityTypes[Type]; pEnt; pEnt = pEnt->m_pNextTypeEntity)
 	{
-		if(distance(pEnt->m_Pos, Pos) < Radius + pEnt->m_ProximityRadius)
+		const float CombinedRadius = Radius + pEnt->m_ProximityRadius;
+		const vec2 Delta = pEnt->m_Pos - Pos;
+		const float Limit = CombinedRadius + 1.0f;
+		if(std::abs(Delta.x) > Limit || std::abs(Delta.y) > Limit)
+			continue;
+		if(length(Delta) < CombinedRadius)
 		{
 			if(ppEnts)
 				ppEnts[Num] = pEnt;
@@ -267,6 +313,7 @@ CEntity *CGameWorld::IntersectEntity(vec2 Pos0, vec2 Pos1, float Radius, int Typ
 {
 	float ClosestLen = distance(Pos0, Pos1) * 100.0f;
 	CEntity *pClosest = nullptr;
+	const CPredictionSegment Segment(Pos0, Pos1);
 
 	CEntity *pEntity = FindFirst(Type);
 	for(; pEntity; pEntity = pEntity->TypeNext())
@@ -281,7 +328,7 @@ CEntity *CGameWorld::IntersectEntity(vec2 Pos0, vec2 Pos1, float Radius, int Typ
 			continue;
 
 		vec2 IntersectPos;
-		if(closest_point_on_line(Pos0, Pos1, pEntity->m_Pos, IntersectPos))
+		if(Segment.ClosestPoint(pEntity->m_Pos, pEntity->m_ProximityRadius + Radius, IntersectPos))
 		{
 			float Len = distance(pEntity->m_Pos, IntersectPos);
 			if(Len < pEntity->m_ProximityRadius + Radius)
@@ -303,6 +350,7 @@ CEntity *CGameWorld::IntersectEntity(vec2 Pos0, vec2 Pos1, float Radius, int Typ
 std::vector<CCharacter *> CGameWorld::IntersectedCharacters(vec2 Pos0, vec2 Pos1, float Radius, const CEntity *pNotThis)
 {
 	std::vector<CCharacter *> vpCharacters;
+	const CPredictionSegment Segment(Pos0, Pos1);
 	CCharacter *pChr = (CCharacter *)FindFirst(CGameWorld::ENTTYPE_CHARACTER);
 	for(; pChr; pChr = (CCharacter *)pChr->TypeNext())
 	{
@@ -310,7 +358,7 @@ std::vector<CCharacter *> CGameWorld::IntersectedCharacters(vec2 Pos0, vec2 Pos1
 			continue;
 
 		vec2 IntersectPos;
-		if(closest_point_on_line(Pos0, Pos1, pChr->m_Pos, IntersectPos))
+		if(Segment.ClosestPoint(pChr->m_Pos, pChr->m_ProximityRadius + Radius, IntersectPos))
 		{
 			float Len = distance(pChr->m_Pos, IntersectPos);
 			if(Len < pChr->m_ProximityRadius + Radius)
