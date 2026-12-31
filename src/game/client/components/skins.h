@@ -308,7 +308,7 @@ private:
 	char m_aEventSkinPrefix[MAX_SKIN_LENGTH];
 
 	bool LoadSkinData(const char *pName, CSkinLoadData &Data) const;
-	void LoadSkinFinish(CSkinContainer *pSkinContainer, const CSkinLoadData &Data);
+	void LoadSkinFinish(CSkinContainer *pSkinContainer, CSkinLoadData &Data);
 	void LoadSkinDirect(const char *pName, bool CachedDownload = false);
 	const CSkinContainer *FindContainerImpl(const char *pName);
 	static int SkinScan(const char *pName, int IsDir, int StorageType, void *pUser);
