@@ -361,12 +361,6 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 
 		if(ImgInfo.m_pData != nullptr)
 		{
-			CImageInfo BuildImageInfo;
-			BuildImageInfo.m_Width = ImgInfo.m_Width;
-			BuildImageInfo.m_Height = ImgInfo.m_Height;
-			BuildImageInfo.m_Format = ImgInfo.m_Format;
-			BuildImageInfo.Allocate(); // allocate already transparent image
-
 			// convert tune tile to gray
 			const size_t CopyWidth = ImgInfo.m_Width / 16;
 			const size_t CopyHeight = ImgInfo.m_Height / 16;
@@ -380,8 +374,12 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 			{
 				dbg_assert(!m_aaEntitiesTextures[(EntitiesModType * 2) + (int)EntitiesAreMasked][LayerType].IsValid(), "entities texture already loaded when it should not be");
 
-				// set everything transparent
-				mem_zero(BuildImageInfo.m_pData, BuildImageInfo.DataSize());
+				// Each layer owns its pixels, so the upload can take ownership without copying.
+				CImageInfo BuildImageInfo;
+				BuildImageInfo.m_Width = ImgInfo.m_Width;
+				BuildImageInfo.m_Height = ImgInfo.m_Height;
+				BuildImageInfo.m_Format = ImgInfo.m_Format;
+				BuildImageInfo.AllocateFillZero();
 
 				for(int i = 0; i < 256; ++i)
 				{
@@ -399,10 +397,8 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 					}
 				}
 
-				m_aaEntitiesTextures[(EntitiesModType * 2) + (int)EntitiesAreMasked][LayerType] = Graphics()->LoadTextureRaw(BuildImageInfo, TextureLoadFlag, aPath);
+				m_aaEntitiesTextures[(EntitiesModType * 2) + (int)EntitiesAreMasked][LayerType] = Graphics()->LoadTextureRawMove(BuildImageInfo, TextureLoadFlag, aPath);
 			}
-
-			BuildImageInfo.Free();
 
 			// build tune map from the tune tile
 			if(Graphics()->HasTextureArraysSupport())
