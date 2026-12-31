@@ -12,6 +12,7 @@
 #include <game/client/component.h>
 #include <game/client/ui_rect.h>
 
+#include <array>
 #include <deque>
 
 struct SScoreInfo
@@ -90,6 +91,8 @@ class CHud : public CComponent
 	STextContainerIndex m_IslandRaceDigits;
 	char m_aIslandRaceDigits[32]{};
 	float m_IslandRaceDigitFont = 0.0f, m_IslandRaceDigitWidth = 0.0f;
+	vec2 m_IslandRaceDigitScale{};
+	std::array<float, 12> m_aIslandRaceGlyphWidths{};
 	int64_t m_IslandEnteredAt = 0;
 	float m_IslandVisibility = 0.0f;
 	ColorRGBA m_IslandStart, m_IslandMiddle, m_IslandEnd;
