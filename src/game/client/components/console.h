@@ -101,6 +101,8 @@ class CGameConsole : public CComponent
 		int m_CurrentMatchIndex;
 		char m_aCurrentSearchString[IConsole::CMDLINE_LENGTH];
 		std::vector<SSearchMatch> m_vSearchMatches;
+		// Indices sorted by entry line, preserving search navigation order within each entry.
+		std::vector<size_t> m_vSearchMatchesByEntry;
 
 		CInstance(int t);
 		void Init(CGameConsole *pGameConsole);
