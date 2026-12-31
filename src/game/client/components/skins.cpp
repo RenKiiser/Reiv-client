@@ -108,10 +108,13 @@ void CSkins::CSkinContainer::RequestLoad()
 	{
 		if(m_UsageEntryIterator.has_value())
 		{
-			m_pSkins->m_SkinsUsageList.erase(m_UsageEntryIterator.value());
+			m_pSkins->m_SkinsUsageList.splice(m_pSkins->m_SkinsUsageList.begin(), m_pSkins->m_SkinsUsageList, m_UsageEntryIterator.value());
 		}
-		m_pSkins->m_SkinsUsageList.emplace_front(Name());
-		m_UsageEntryIterator = m_pSkins->m_SkinsUsageList.begin();
+		else
+		{
+			m_pSkins->m_SkinsUsageList.emplace_front(Name());
+			m_UsageEntryIterator = m_pSkins->m_SkinsUsageList.begin();
+		}
 	}
 }
 
@@ -412,7 +415,7 @@ bool CSkins::LoadSkinData(const char *pName, CSkinLoadData &Data) const
 	return true;
 }
 
-void CSkins::LoadSkinFinish(CSkinContainer *pSkinContainer, const CSkinLoadData &Data)
+void CSkins::LoadSkinFinish(CSkinContainer *pSkinContainer, CSkinLoadData &Data)
 {
 	CSkin Skin{pSkinContainer->Name()};
 
@@ -439,15 +442,16 @@ void CSkins::LoadSkinFinish(CSkinContainer *pSkinContainer, const CSkinLoadData 
 		Skin.m_ColorableSkin.m_aEyes[i] = Graphics()->LoadSpriteTexture(Data.m_InfoGrayscale, std::nullopt, &g_pData->m_aSprites[SPRITE_TEE_EYE_NORMAL + i]);
 	}
 
+	Data.m_InfoGrayscale.Free();
 	if(Data.m_Info.m_Format == CImageInfo::FORMAT_RGBA)
 	{
-		CImageInfo Mask = Data.m_Info.DeepCopy();
-		for(size_t Pixel = 0; Pixel < static_cast<size_t>(Mask.m_Width) * Mask.m_Height; ++Pixel)
-			std::fill_n(&Mask.m_pData[Pixel * 4], 3, 255);
-		Skin.m_OriginalSkin.m_BodyOutlineMask = Graphics()->LoadSpriteTexture(Mask, std::nullopt, &g_pData->m_aSprites[SPRITE_TEE_BODY_OUTLINE]);
-		Skin.m_OriginalSkin.m_FeetOutlineMask = Graphics()->LoadSpriteTexture(Mask, std::nullopt, &g_pData->m_aSprites[SPRITE_TEE_FOOT_OUTLINE]);
-		Mask.Free();
+		// The sprite uploads own their pixel data. Reuse the original atlas for the masks.
+		for(size_t Pixel = 0; Pixel < static_cast<size_t>(Data.m_Info.m_Width) * Data.m_Info.m_Height; ++Pixel)
+			std::fill_n(&Data.m_Info.m_pData[Pixel * 4], 3, 255);
+		Skin.m_OriginalSkin.m_BodyOutlineMask = Graphics()->LoadSpriteTexture(Data.m_Info, std::nullopt, &g_pData->m_aSprites[SPRITE_TEE_BODY_OUTLINE]);
+		Skin.m_OriginalSkin.m_FeetOutlineMask = Graphics()->LoadSpriteTexture(Data.m_Info, std::nullopt, &g_pData->m_aSprites[SPRITE_TEE_FOOT_OUTLINE]);
 	}
+	Data.m_Info.Free();
 	Skin.m_Metrics = Data.m_Metrics;
 	Skin.m_BloodColor = Data.m_BloodColor;
 
@@ -1049,7 +1053,9 @@ void CSkins::CSkinDownloadJob::Run()
 		unsigned PngSize;
 		if(m_pSkins->Storage()->ReadFile(aPathReal, IStorage::TYPE_SAVE, &pPngData, &PngSize))
 		{
-			if(m_pSkins->Graphics()->LoadPng(m_Data.m_Info, static_cast<uint8_t *>(pPngData), PngSize, aPathReal))
+			const bool Loaded = m_pSkins->Graphics()->LoadPng(m_Data.m_Info, static_cast<uint8_t *>(pPngData), PngSize, aPathReal);
+			free(pPngData);
+			if(Loaded)
 			{
 				if(State() == IJob::STATE_ABORTED)
 				{
@@ -1057,7 +1063,6 @@ void CSkins::CSkinDownloadJob::Run()
 				}
 				m_pSkins->LoadSkinData(m_aName, m_Data);
 			}
-			free(pPngData);
 		}
 	}
 
