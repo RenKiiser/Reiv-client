@@ -478,11 +478,21 @@ void CCharacterCore::TickDeferred()
 			if(!(m_Super || pCharCore->m_Super) && (m_Solo || pCharCore->m_Solo))
 				continue;
 
+			// Distant players cannot collide, but a grabbed player may still
+			// exert hook force. Keep a margin so near-boundary comparisons
+			// still use the original floating-point distance test.
+			const vec2 Delta = m_Pos - pCharCore->m_Pos;
+			constexpr float CollisionLimit = PhysicalSize() * 1.25f + 1.0f;
+			if(m_HookedPlayer != i && (std::abs(Delta.x) > CollisionLimit || std::abs(Delta.y) > CollisionLimit))
+				continue;
+
 			// handle player <-> player collision
-			float Distance = distance(m_Pos, pCharCore->m_Pos);
+			const float Distance = length(Delta);
 			if(Distance > 0)
 			{
-				vec2 Dir = normalize(m_Pos - pCharCore->m_Pos);
+				// Same reciprocal and multiplication as normalize(), reusing
+				// the distance already computed above.
+				const vec2 Dir = Delta * (1.0f / Distance);
 
 				bool CanCollide = (m_Super || pCharCore->m_Super) || (!m_CollisionDisabled && !pCharCore->m_CollisionDisabled && m_Tuning.m_PlayerCollision);
 
@@ -575,6 +585,13 @@ void CCharacterCore::Move()
 		float Distance = distance(m_Pos, NewPos);
 		if(Distance > 0)
 		{
+			const int End = Distance + 1;
+			// Bound the actual sampled path (including the rounding of its
+			// last sample), not just the desired destination.
+			const vec2 LastSample = mix(m_Pos, NewPos, (End - 1) / Distance);
+			const vec2 MinPos(std::min(m_Pos.x, LastSample.x), std::min(m_Pos.y, LastSample.y));
+			const vec2 MaxPos(std::max(m_Pos.x, LastSample.x), std::max(m_Pos.y, LastSample.y));
+			constexpr float CollisionLimit = PhysicalSize() + 1.0f;
 			const CCharacterCore *apColliders[MAX_CLIENTS];
 			int NumColliders = 0;
 			for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
@@ -584,10 +601,18 @@ void CCharacterCore::Move()
 					continue;
 				if((!(pCharCore->m_Super || m_Super) && (m_Solo || pCharCore->m_Solo || pCharCore->m_CollisionDisabled || (m_Id != -1 && !m_pTeams->CanCollide(m_Id, ClientId)))))
 					continue;
+				const vec2 Pos = pCharCore->m_Pos;
+				if(MinPos.x - Pos.x > CollisionLimit || Pos.x - MaxPos.x > CollisionLimit ||
+					MinPos.y - Pos.y > CollisionLimit || Pos.y - MaxPos.y > CollisionLimit)
+					continue;
 				apColliders[NumColliders++] = pCharCore;
 			}
+			if(NumColliders == 0)
+			{
+				m_Pos = NewPos;
+				return;
+			}
 
-			int End = Distance + 1;
 			vec2 LastPos = m_Pos;
 			for(int i = 0; i < End; i++)
 			{
