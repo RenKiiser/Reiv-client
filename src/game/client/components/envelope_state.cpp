@@ -74,6 +74,21 @@ void CEnvelopeState::EnvelopeEval(int TimeOffsetMillis, int EnvelopeIndex, Color
 	}
 	Channels = std::min({Channels, (size_t)pEnvelope->m_Channels, (size_t)CEnvPoint::MAX_CHANNELS});
 
+	// Many tiles, quads and sound sources share an envelope and offset.
+	// Cache only the channels that the evaluator actually writes.
+	uint32_t Hash = static_cast<uint32_t>(EnvelopeIndex) * 0x9e3779b9u;
+	Hash ^= static_cast<uint32_t>(TimeOffsetMillis) * 0x85ebca6bu;
+	Hash ^= static_cast<uint32_t>(Channels) * 0xc2b2ae35u;
+	Hash ^= Hash >> 16;
+	SEnvelopeCacheEntry &Entry = m_aEnvelopeCache[Hash % m_aEnvelopeCache.size()];
+	if(Entry.m_EnvelopeIndex == EnvelopeIndex && Entry.m_TimeOffsetMillis == TimeOffsetMillis &&
+		Entry.m_Channels == Channels && Entry.m_Time == m_CachedTime)
+	{
+		for(size_t c = 0; c < Channels; ++c)
+			Result[c] = Entry.m_Value[c];
+		return;
+	}
+
 	m_pEnvelopePoints->SetPointsRange(pEnvelope->m_StartPoint, pEnvelope->m_NumPoints);
 	if(m_pEnvelopePoints->NumPoints() == 0)
 	{
@@ -81,4 +96,10 @@ void CEnvelopeState::EnvelopeEval(int TimeOffsetMillis, int EnvelopeIndex, Color
 	}
 
 	CRenderMap::RenderEvalEnvelope(m_pEnvelopePoints.get(), m_CachedTime + std::chrono::milliseconds(TimeOffsetMillis), Result, Channels);
+	Entry.m_EnvelopeIndex = EnvelopeIndex;
+	Entry.m_TimeOffsetMillis = TimeOffsetMillis;
+	Entry.m_Channels = Channels;
+	Entry.m_Time = m_CachedTime;
+	for(size_t c = 0; c < Channels; ++c)
+		Entry.m_Value[c] = Result[c];
 }
