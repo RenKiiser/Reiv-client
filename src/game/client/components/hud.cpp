@@ -10,6 +10,7 @@
 #include <base/io.h>
 #include <base/time.h>
 
+#include <engine/client/ui_layer.h>
 #include <engine/console.h>
 #include <engine/demo.h>
 #include <engine/font_icons.h>
@@ -76,6 +77,7 @@ void CHud::ResetHudContainers()
 	TextRender()->DeleteTextContainer(m_FPSTextContainerIndex);
 	TextRender()->DeleteTextContainer(m_DDRaceEffectsTextContainerIndex);
 	TextRender()->DeleteTextContainer(m_IslandRaceDigits);
+	m_IslandRaceDigitFont = 0.0f;
 	TextRender()->DeleteTextContainer(m_PlayerAngleTextContainerIndex);
 	m_PlayerPrevAngle = -INFINITY;
 	for(int i = 0; i < 2; i++)
@@ -745,10 +747,18 @@ void CHud::QueueIslandNotice(const char *pName, int Streak)
 void CHud::RenderIslandRaceDigits(const char *pTime, float Font, float X, float Y, float Width, float Alpha)
 {
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-	if(!m_IslandRaceDigits.Valid() || m_IslandRaceDigitFont != Font || str_comp(m_aIslandRaceDigits, pTime) != 0)
+	// Match the text renderer's pixel scale, including animated UI layers.
+	const vec2 Scale = Graphics()->ScreenSize() / Graphics()->GetScreen().Size() / UiLayer::Scale;
+	const bool MetricsChanged = m_IslandRaceDigitFont != Font || m_IslandRaceDigitScale != Scale;
+	if(MetricsChanged)
+	{
+		m_IslandRaceDigitFont = Font;
+		m_IslandRaceDigitScale = Scale;
+		m_aIslandRaceGlyphWidths.fill(-1.0f);
+	}
+	if(!m_IslandRaceDigits.Valid() || MetricsChanged || str_comp(m_aIslandRaceDigits, pTime) != 0)
 	{
 		str_copy(m_aIslandRaceDigits, pTime);
-		m_IslandRaceDigitFont = Font;
 		TextRender()->DeleteTextContainer(m_IslandRaceDigits);
 		const auto Flags = TextRender()->GetRenderFlags();
 		TextRender()->SetRenderFlags(TEXT_RENDER_FLAG_NO_AUTOMATIC_QUAD_UPLOAD | TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT);
@@ -756,7 +766,20 @@ void CHud::RenderIslandRaceDigits(const char *pTime, float Font, float X, float 
 		float Next = 0.0f;
 		for(const char *pDigit = pTime; *pDigit; ++pDigit)
 		{
-			const float Glyph = TextRender()->TextWidth(Font, pDigit, 1);
+			// The timer uses only ten digits and two separators. Measure each
+			// once per font/scale instead of creating a temporary text container
+			// for every character on every centisecond update.
+			const int Index = *pDigit >= '0' && *pDigit <= '9' ? *pDigit - '0' : *pDigit == ':' ? 10 : *pDigit == '.' ? 11 : -1;
+			float Glyph;
+			if(Index < 0)
+				Glyph = TextRender()->TextWidth(Font, pDigit, 1);
+			else
+			{
+				float &CachedWidth = m_aIslandRaceGlyphWidths[Index];
+				if(CachedWidth < 0.0f)
+					CachedWidth = TextRender()->TextWidth(Font, pDigit, 1);
+				Glyph = CachedWidth;
+			}
 			const float Cell = *pDigit == ':' || *pDigit == '.' ? Font * 0.34f : Font * 0.73f;
 			CTextCursor Cursor;
 			Cursor.SetPosition(vec2(Next + (Cell - Glyph) * 0.5f, 0.0f));
