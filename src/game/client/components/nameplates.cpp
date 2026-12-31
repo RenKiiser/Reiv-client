@@ -101,7 +101,9 @@ protected:
 public:
 	void Update(CGameClient &This, const CNamePlateData &Data) override
 	{
-		if(!UpdateNeeded(This, Data) && m_TextContainerIndex.Valid())
+		const bool NeedsUpdate = UpdateNeeded(This, Data);
+		// Hidden text parts do not need a container until they become visible.
+		if(!m_Visible || (!NeedsUpdate && m_TextContainerIndex.Valid()))
 			return;
 
 		// Set flags
@@ -488,7 +490,7 @@ protected:
 	bool UpdateNeeded(CGameClient &This, const CNamePlateData &Data) override
 	{
 		m_Visible = Data.m_ShowClan;
-		if(!m_Visible && Data.m_aClan[0] != '\0')
+		if(!m_Visible)
 			return false;
 		m_Color = Data.m_Color;
 		return m_FontSize != Data.m_FontSizeClan || str_comp(m_aText, Data.m_aClan) != 0;
@@ -750,24 +752,41 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 	if(!ScreenRect.Inside(Position))
 		return;
 
-	CNamePlateData Data;
-
 	const auto &ClientData = GameClient()->m_aClients[pPlayerInfo->m_ClientId];
 	const bool OtherTeam = GameClient()->IsOtherTeam(pPlayerInfo->m_ClientId);
 
+	if(g_Config.m_ClNamePlatesAlways == 0)
+	{
+		const float Distance = distance(GameClient()->m_Controls.m_aTargetPos[g_Config.m_ClDummy], Position) / 200.0f;
+		if(Distance >= 1.0f)
+			return;
+		Alpha *= std::clamp(1.0f - std::pow(Distance, 16.0f), 0.0f, 1.0f);
+	}
+	if(OtherTeam)
+		Alpha *= (float)g_Config.m_ClShowOthersAlpha / 100.0f;
+	Alpha *= 1.0f - GameClient()->m_Chat.BubbleOpacity(pPlayerInfo->m_ClientId);
+	// Do not update text, look up badges or submit geometry for fully faded plates.
+	if(Alpha <= 0.0f)
+		return;
+
+	CNamePlateData Data;
 	Data.m_InGame = true;
 	Data.m_Ping = pPlayerInfo->m_Latency;
 
 	Data.m_ShowName = pPlayerInfo->m_Local ? g_Config.m_ClNamePlatesOwn : g_Config.m_ClNamePlates;
-	str_copy(Data.m_aName, GameClient()->ReivDisplayName(pPlayerInfo->m_ClientId));
-	char aNemesis[32];
-	if(GameClient()->m_Hud.NemesisBadge(pPlayerInfo->m_ClientId, aNemesis, sizeof(aNemesis)))
+	Data.m_aName[0] = '\0';
+	if(Data.m_ShowName)
 	{
-		str_append(Data.m_aName, "  ");
-		str_append(Data.m_aName, aNemesis);
+		str_copy(Data.m_aName, GameClient()->ReivDisplayName(pPlayerInfo->m_ClientId));
+		char aNemesis[32];
+		if(GameClient()->m_Hud.NemesisBadge(pPlayerInfo->m_ClientId, aNemesis, sizeof(aNemesis)))
+		{
+			str_append(Data.m_aName, "  ");
+			str_append(Data.m_aName, aNemesis);
+		}
+		if(GameClient()->ReivConnectionLost(pPlayerInfo->m_ClientId))
+			str_append(Data.m_aName, "  \uF127");
 	}
-	if(GameClient()->ReivConnectionLost(pPlayerInfo->m_ClientId))
-		str_append(Data.m_aName, "  \uF127");
 	Data.m_ShowFriendMark = Data.m_ShowName && g_Config.m_ClNamePlatesFriendMark && GameClient()->m_aClients[pPlayerInfo->m_ClientId].m_Friend;
 	Data.m_ShowClientId = Data.m_ShowName && (g_Config.m_Debug || g_Config.m_ClNamePlatesIds);
 	Data.m_FontSize = 18.0f + 20.0f * g_Config.m_ClNamePlatesSize / 100.0f;
@@ -777,16 +796,13 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 	Data.m_FontSizeClientId = Data.m_ClientIdSeparateLine ? (18.0f + 20.0f * g_Config.m_ClNamePlatesIdsSize / 100.0f) : Data.m_FontSize;
 
 	Data.m_ShowClan = Data.m_ShowName && g_Config.m_ClNamePlatesClan;
-	str_copy(Data.m_aClan, GameClient()->m_aClients[pPlayerInfo->m_ClientId].m_aClan);
+	Data.m_aClan[0] = '\0';
+	if(Data.m_ShowClan)
+		str_copy(Data.m_aClan, ClientData.m_aClan);
 	Data.m_FontSizeClan = 18.0f + 20.0f * g_Config.m_ClNamePlatesClanSize / 100.0f;
 
 	Data.m_FontSizeHookStrongWeak = 18.0f + 20.0f * g_Config.m_ClNamePlatesStrongSize / 100.0f;
 	Data.m_FontSizeDirection = 18.0f + 20.0f * g_Config.m_ClDirectionSize / 100.0f;
-
-	if(g_Config.m_ClNamePlatesAlways == 0)
-		Alpha *= std::clamp(1.0f - std::pow(distance(GameClient()->m_Controls.m_aTargetPos[g_Config.m_ClDummy], Position) / 200.0f, 16.0f), 0.0f, 1.0f);
-	if(OtherTeam)
-		Alpha *= (float)g_Config.m_ClShowOthersAlpha / 100.0f;
 
 	Data.m_Color = ColorRGBA(1.0f, 1.0f, 1.0f);
 	if(g_Config.m_ClNamePlatesTeamcolors)
@@ -805,9 +821,12 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 				Data.m_Color = GameClient()->GetDDTeamColor(Team, 0.75f);
 		}
 	}
-	if(const auto WarColor = ReivWar::Color(Storage(), ClientData.m_aName, ClientData.m_aClan))
-		Data.m_Color = *WarColor;
-	Data.m_Color.a = Alpha * (1.0f - GameClient()->m_Chat.BubbleOpacity(pPlayerInfo->m_ClientId));
+	if(Data.m_ShowName)
+	{
+		if(const auto WarColor = ReivWar::Color(Storage(), ClientData.m_aName, ClientData.m_aClan))
+			Data.m_Color = *WarColor;
+	}
+	Data.m_Color.a = Alpha;
 
 	int ShowDirectionConfig = g_Config.m_ClShowDirection;
 #if defined(CONF_VIDEORECORDER)
