@@ -517,20 +517,27 @@ void CMenus::RenderServerbrowserServerList(CUIRect View, bool &WasListboxItemAct
 			for(const auto &Player : Sync.SocialPlayers())
 				if(Player.m_Relation == "friend" && Player.m_Online && !Player.m_Address.empty())
 					vFriendServers.push_back(Player.m_Address);
-		const auto HasAddress = [](const CServerInfo &Server, const auto &vAddresses) {
+		const auto ParseAddresses = [](const auto &vAddresses) {
+			std::unordered_set<NETADDR> Addresses;
+			Addresses.reserve(vAddresses.size());
 			for(const auto &Address : vAddresses)
 			{
 				NETADDR Parsed;
-				if(net_addr_from_str(&Parsed, Address.c_str()) != 0)
-					continue;
-				Parsed.type &= ~NETTYPE_TW7;
-				for(int Index = 0; Index < Server.m_NumAddresses; ++Index)
+				if(net_addr_from_str(&Parsed, Address.c_str()) == 0)
 				{
-					NETADDR Candidate = Server.m_aAddresses[Index];
-					Candidate.type &= ~NETTYPE_TW7;
-					if(net_addr_comp(&Parsed, &Candidate) == 0)
-						return true;
+					Parsed.type &= ~NETTYPE_TW7;
+					Addresses.insert(Parsed);
 				}
+			}
+			return Addresses;
+		};
+		const auto HasAddress = [](const CServerInfo &Server, const std::unordered_set<NETADDR> &Addresses) {
+			for(int Index = 0; Index < Server.m_NumAddresses; ++Index)
+			{
+				NETADDR Candidate = Server.m_aAddresses[Index];
+				Candidate.type &= ~NETTYPE_TW7;
+				if(Addresses.contains(Candidate))
+					return true;
 			}
 			return false;
 		};
@@ -551,17 +558,19 @@ void CMenus::RenderServerbrowserServerList(CUIRect View, bool &WasListboxItemAct
 			s_vFriendServers = std::move(vFriendServers);
 			if(m_ReivServerView == 2)
 				s_vRecent = vRecent;
+			// Parse each distinct address list once, not once for every server.
+			const auto Addresses = ParseAddresses(m_ReivServerView == 2 ? s_vRecent : s_vFriendServers);
 			s_vOrder.clear();
 			for(int Index = 0; Index < BrowserCount; ++Index)
 			{
 				const auto &Server = *ServerBrowser()->SortedGet(Index);
-				if(m_ReivServerView == 2 && !HasAddress(Server, s_vRecent))
+				if(m_ReivServerView == 2 && !HasAddress(Server, Addresses))
 					continue;
 				if(m_ReivServerView == 1 && Server.m_Favorite == TRISTATE::NONE)
 					continue;
 				if(m_ReivServerView == 5 && Server.m_HasRank != CServerInfo::RANK_UNRANKED)
 					continue;
-				if((m_ReivServerView == 6 || (m_ReivServerView == 3 && Server.m_FriendState == IFriends::FRIEND_NO)) && !HasAddress(Server, s_vFriendServers))
+				if((m_ReivServerView == 6 || (m_ReivServerView == 3 && Server.m_FriendState == IFriends::FRIEND_NO)) && !HasAddress(Server, Addresses))
 					continue;
 				s_vOrder.push_back(Index);
 			}
