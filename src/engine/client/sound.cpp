@@ -70,22 +70,19 @@ void CSound::Mix(short *pFinalOut, unsigned Frames)
 		if(!Voice.m_pSample)
 			continue;
 
-		// mix voice
-		int *pOut = m_pMixBuffer;
-
 		const CSample *pSample = Voice.m_pSample;
-		const int Step = pSample->m_Channels; // setup input sources
-		short *pInL = &pSample->m_pData[Voice.m_Tick * Step];
-		short *pInR = &pSample->m_pData[Voice.m_Tick * Step + 1];
-
+		const int StartTick = Voice.m_Tick;
 		const unsigned End = AdvanceVoice(Voice, Frames);
+
+		// Silent voices must still advance and expire/loop at the same
+		// time as audible voices, but contribute nothing to the mix.
+		if(End == 0 || MasterVol == 0)
+			continue;
 
 		int VolumeR = round_truncate(Voice.m_pChannel->m_Vol * (Voice.m_Vol / 255.0f));
 		int VolumeL = VolumeR;
-
-		// check if we have a mono sound
-		if(pSample->m_Channels == 1)
-			pInR = pInL;
+		if(VolumeL == 0)
+			continue;
 
 		// volume calculation
 		if(Voice.m_Flags & ISound::FLAG_POS && Voice.m_pChannel->m_Pan)
@@ -159,13 +156,20 @@ void CSound::Mix(short *pFinalOut, unsigned Frames)
 			}
 		}
 
-		// process all frames
+		// Out-of-range positional sounds and fully attenuated voices
+		// have zero gain in both channels.
+		if(VolumeL == 0 && VolumeR == 0)
+			continue;
+
+		int *pOut = m_pMixBuffer;
+		const int Step = pSample->m_Channels;
+		const int RightChannel = Step == 1 ? 0 : 1;
+		const short *pIn = &pSample->m_pData[StartTick * Step];
 		for(unsigned s = 0; s < End; s++)
 		{
-			*pOut++ += (*pInL) * VolumeL;
-			*pOut++ += (*pInR) * VolumeR;
-			pInL += Step;
-			pInR += Step;
+			*pOut++ += pIn[0] * VolumeL;
+			*pOut++ += pIn[RightChannel] * VolumeR;
+			pIn += Step;
 		}
 	}
 
