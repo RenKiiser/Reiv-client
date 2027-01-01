@@ -32,6 +32,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 
 class CSemaphore;
 
@@ -1358,21 +1359,57 @@ void CGraphics_Threaded::DrawRect4(float x, float y, float w, float h, ColorRGBA
 	QuadsEnd();
 }
 
+template<int Segments>
+static const vec2 *CircleDirections()
+{
+	static const auto s_aDirections = [] {
+		std::array<vec2, Segments + 1> aDirections;
+		const float SegmentsAngle = 2 * pi / Segments;
+		for(int i = 0; i <= Segments; ++i)
+		{
+			const float Angle = i * SegmentsAngle;
+			aDirections[i] = vec2(std::cos(Angle), std::sin(Angle));
+		}
+		return aDirections;
+	}();
+	return s_aDirections.data();
+}
+
 void CGraphics_Threaded::DrawCircle(float CenterX, float CenterY, float Radius, int Segments)
 {
+	if(Segments <= 0)
+		return;
+
+	// Reuse unit-circle geometry for the common rendering resolutions.
+	const vec2 *pDirections = nullptr;
+	switch(Segments)
+	{
+	case 12: pDirections = CircleDirections<12>(); break;
+	case 32: pDirections = CircleDirections<32>(); break;
+	case 48: pDirections = CircleDirections<48>(); break;
+	case 64: pDirections = CircleDirections<64>(); break;
+	}
+
 	IGraphics::CFreeformItem aItems[32];
 	size_t NumItems = 0;
 	const float SegmentsAngle = 2 * pi / Segments;
+	const auto Direction = [&](int Index) {
+		if(pDirections)
+			return pDirections[Index];
+		const float Angle = Index * SegmentsAngle;
+		return vec2(std::cos(Angle), std::sin(Angle));
+	};
+	vec2 Dir1 = Direction(0);
 	for(int i = 0; i < Segments; i += 2)
 	{
-		const float a1 = i * SegmentsAngle;
-		const float a2 = (i + 1) * SegmentsAngle;
-		const float a3 = (i + 2) * SegmentsAngle;
+		const vec2 Dir2 = Direction(i + 1);
+		const vec2 Dir3 = Direction(i + 2);
 		aItems[NumItems++] = IGraphics::CFreeformItem(
 			CenterX, CenterY,
-			CenterX + std::cos(a1) * Radius, CenterY + std::sin(a1) * Radius,
-			CenterX + std::cos(a3) * Radius, CenterY + std::sin(a3) * Radius,
-			CenterX + std::cos(a2) * Radius, CenterY + std::sin(a2) * Radius);
+			CenterX + Dir1.x * Radius, CenterY + Dir1.y * Radius,
+			CenterX + Dir3.x * Radius, CenterY + Dir3.y * Radius,
+			CenterX + Dir2.x * Radius, CenterY + Dir2.y * Radius);
+		Dir1 = Dir3;
 		if(NumItems == std::size(aItems))
 		{
 			QuadsDrawFreeform(aItems, std::size(aItems));
