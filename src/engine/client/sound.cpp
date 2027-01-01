@@ -32,6 +32,13 @@ extern "C" {
 static constexpr int SAMPLE_INDEX_USED = -2;
 static constexpr int SAMPLE_INDEX_FULL = -1;
 
+static void ReleaseVoice(CVoice &Voice)
+{
+	Voice.m_pSample = nullptr;
+	// A stale handle must not control the next sound in this slot.
+	Voice.m_Age = Voice.m_Age == std::numeric_limits<int>::max() ? 0 : Voice.m_Age + 1;
+}
+
 unsigned CSound::AdvanceVoice(CVoice &Voice, unsigned Frames)
 {
 	// make sure that we don't go outside the sound data
@@ -47,8 +54,7 @@ unsigned CSound::AdvanceVoice(CVoice &Voice, unsigned Frames)
 		}
 		else
 		{
-			Voice.m_pSample = nullptr;
-			Voice.m_Age++;
+			ReleaseVoice(Voice);
 		}
 	}
 
@@ -824,7 +830,7 @@ void CSound::UnloadSample(int SampleId)
 		{
 			if(Voice.m_pSample == &Sample)
 			{
-				Voice.m_pSample = nullptr;
+				ReleaseVoice(Voice);
 			}
 		}
 
@@ -1102,7 +1108,7 @@ void CSound::Pause(int SampleId)
 		if(Voice.m_pSample == pSample)
 		{
 			Voice.m_pSample->m_PausedAt = Voice.m_Tick;
-			Voice.m_pSample = nullptr;
+			ReleaseVoice(Voice);
 		}
 	}
 }
@@ -1123,7 +1129,7 @@ void CSound::Stop(int SampleId)
 				Voice.m_pSample->m_PausedAt = Voice.m_Tick;
 			else
 				Voice.m_pSample->m_PausedAt = 0;
-			Voice.m_pSample = nullptr;
+			ReleaseVoice(Voice);
 		}
 	}
 }
@@ -1140,8 +1146,8 @@ void CSound::StopAll()
 				Voice.m_pSample->m_PausedAt = Voice.m_Tick;
 			else
 				Voice.m_pSample->m_PausedAt = 0;
+			ReleaseVoice(Voice);
 		}
-		Voice.m_pSample = nullptr;
 	}
 }
 
@@ -1156,8 +1162,7 @@ void CSound::StopVoice(CVoiceHandle Voice)
 	if(m_aVoices[VoiceId].m_Age != Voice.Age())
 		return;
 
-	m_aVoices[VoiceId].m_pSample = nullptr;
-	m_aVoices[VoiceId].m_Age++;
+	ReleaseVoice(m_aVoices[VoiceId]);
 }
 
 bool CSound::IsPlaying(int SampleId)
