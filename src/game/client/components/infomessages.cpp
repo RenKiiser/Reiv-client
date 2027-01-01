@@ -18,6 +18,8 @@
 #include <game/client/prediction/gameworld.h>
 #include <game/localization.h>
 
+#include <array>
+
 static constexpr float ROW_HEIGHT = 46.0f;
 static constexpr float FONT_SIZE = 36.0f;
 static constexpr float RACE_FLAG_SIZE = 52.0f;
@@ -219,26 +221,37 @@ void CInfoMessages::OnMessage(int MsgType, void *pRawMsg)
 
 void CInfoMessages::OnTeamKillMessage(const CNetMsg_Sv_KillMsgTeam *pMsg)
 {
-	std::vector<std::pair<int, int>> vStrongWeakSorted;
-	vStrongWeakSorted.reserve(MAX_CLIENTS);
+	// Only the first few entries are rendered. Keep those entries sorted as
+	// candidates arrive, preserving client-id order for equal strength.
+	std::array<std::pair<int, int>, MAX_KILLMSG_TEAM_MEMBERS> aStrongWeakSorted;
+	int NumVictims = 0;
 	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
 	{
 		if(GameClient()->m_aClients[ClientId].m_Active &&
 			GameClient()->m_Teams.Team(ClientId) == pMsg->m_Team)
 		{
 			CCharacter *pChr = GameClient()->m_GameWorld.GetCharacterById(ClientId);
-			vStrongWeakSorted.emplace_back(ClientId, pMsg->m_First == ClientId ? MAX_CLIENTS : (pChr ? pChr->GetStrongWeakId() : 0));
+			const int Strength = pMsg->m_First == ClientId ? MAX_CLIENTS : (pChr ? pChr->GetStrongWeakId() : 0);
+			int InsertPos = NumVictims;
+			while(InsertPos > 0 && aStrongWeakSorted[InsertPos - 1].second < Strength)
+				--InsertPos;
+			if(InsertPos == MAX_KILLMSG_TEAM_MEMBERS)
+				continue;
+			if(NumVictims < MAX_KILLMSG_TEAM_MEMBERS)
+				++NumVictims;
+			for(int i = NumVictims - 1; i > InsertPos; --i)
+				aStrongWeakSorted[i] = aStrongWeakSorted[i - 1];
+			aStrongWeakSorted[InsertPos] = {ClientId, Strength};
 		}
 	}
-	std::stable_sort(vStrongWeakSorted.begin(), vStrongWeakSorted.end(), [](auto &Left, auto &Right) { return Left.second > Right.second; });
 
 	CInfoMsg Kill = CreateInfoMsg(TYPE_KILL);
-	Kill.m_TeamSize = std::min((int)vStrongWeakSorted.size(), (int)MAX_KILLMSG_TEAM_MEMBERS);
+	Kill.m_TeamSize = NumVictims;
 
 	Kill.m_VictimDDTeam = pMsg->m_Team;
 	for(int i = 0; i < Kill.m_TeamSize; i++)
 	{
-		const int VictimId = vStrongWeakSorted[i].first;
+		const int VictimId = aStrongWeakSorted[i].first;
 		Kill.m_aVictimIds[i] = VictimId;
 		Kill.m_apVictimManagedTeeRenderInfos[i] = GameClient()->CreateManagedTeeRenderInfo(GameClient()->m_aClients[VictimId]);
 	}
