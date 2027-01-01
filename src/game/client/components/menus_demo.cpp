@@ -1076,7 +1076,9 @@ void CMenus::DemolistPopulate()
 			m_vDemos.push_back(Item);
 		}
 
-		if(g_Config.m_BrDemoFetchInfo || g_Config.m_ClReivMenus)
+		// Reiv loads visible rows and the selected demo on demand. Only metadata sorts need every header up front.
+		const bool SortByHeader = g_Config.m_BrDemoSort == SORT_MARKERS || g_Config.m_BrDemoSort == SORT_LENGTH;
+		if(g_Config.m_BrDemoFetchInfo || (g_Config.m_ClReivMenus && SortByHeader))
 			FetchAllHeaders();
 
 		std::stable_sort(m_vDemos.begin(), m_vDemos.end());
@@ -1156,9 +1158,9 @@ void CMenus::FetchAllHeaders()
 {
 	for(auto &Item : m_vDemos)
 	{
-		FetchHeader(Item);
+		if(!Item.m_IsDir)
+			FetchHeader(Item);
 	}
-	std::stable_sort(m_vDemos.begin(), m_vDemos.end());
 }
 
 void CMenus::RenderDemoBrowser(CUIRect MainView)
@@ -1221,10 +1223,7 @@ void CMenus::RenderDemoBrowser(CUIRect MainView)
 		}
 		DetailsView.HSplitTop(10, nullptr, &DetailsView);
 		if(Ui()->DoEditBox_Search(&m_DemoSearchInput, &Search, 11.0f, !Ui()->IsPopupOpen() && !GameClient()->m_GameConsole.IsActive(), false))
-		{
-			RefreshFilteredDemos();
 			DemolistOnUpdate(false);
-		}
 		const bool Newest = g_Config.m_BrDemoSort == SORT_DATE && g_Config.m_BrDemoSortOrder != 0;
 		if(Bay::Button(Ui(), Graphics(), &s_Sort, Sort, Newest ? Localize("Newest first") : Localize("Oldest first"), Bay::ERole::Segment, Newest ? "\uF063" : "\uF062"))
 		{
@@ -1481,7 +1480,7 @@ void CMenus::RenderDemoBrowserList(CUIRect ListView, bool &WasListboxItemActivat
 				Props.m_EllipsisAtEnd = true;
 				Props.m_EnableWidthCheck = false;
 				Props.m_pTooltipId = pItem;
-				if(g_Config.m_ClReivMenus && !pItem->m_IsDir && FetchHeader(*pItem))
+				if(Reiv && !pItem->m_IsDir && pItem->m_Valid)
 				{
 					CUIRect MapName, FileName;
 					Button.HSplitMid(&MapName, &FileName);
@@ -1540,8 +1539,10 @@ void CMenus::RenderDemoBrowserList(CUIRect ListView, bool &WasListboxItemActivat
 	{
 		m_DemolistSelectedIndex = NewSelected;
 		if(m_DemolistSelectedIndex >= 0)
+		{
 			str_copy(m_aCurrentDemoSelectionName, m_vpFilteredDemos[m_DemolistSelectedIndex]->m_aName);
-		DemolistOnUpdate(false);
+			m_DemolistSelectedReveal = true;
+		}
 	}
 
 	WasListboxItemActivated = s_ListBox.WasItemActivated();
@@ -1948,10 +1949,7 @@ void CMenus::RenderDemoBrowserButtons(CUIRect ButtonsView, bool WasListboxItemAc
 		CUIRect DemoSearch;
 		ButtonBarTop.VSplitLeft(ButtonBarBottom.h * 21.0f, &DemoSearch, &ButtonBarTop);
 		if(Ui()->DoEditBox_Search(&m_DemoSearchInput, &DemoSearch, 14.0f, !Ui()->IsPopupOpen() && !GameClient()->m_GameConsole.IsActive()))
-		{
-			RefreshFilteredDemos();
 			DemolistOnUpdate(false);
-		}
 		// refresh button
 		{
 			CUIRect RefreshButton;
@@ -1978,7 +1976,14 @@ void CMenus::RenderDemoBrowserButtons(CUIRect ButtonsView, bool WasListboxItemAc
 			{
 				g_Config.m_BrDemoFetchInfo ^= 1;
 				if(g_Config.m_BrDemoFetchInfo)
+				{
 					FetchAllHeaders();
+					if(g_Config.m_BrDemoSort == SORT_MARKERS || g_Config.m_BrDemoSort == SORT_LENGTH)
+					{
+						std::stable_sort(m_vDemos.begin(), m_vDemos.end());
+						DemolistOnUpdate(false);
+					}
+				}
 			}
 		}
 	}
