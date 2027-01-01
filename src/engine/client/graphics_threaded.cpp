@@ -1327,6 +1327,7 @@ int CGraphics_Threaded::CreateRectQuadContainer(float x, float y, float w, float
 	else
 	{
 		const CRoundedRect Rect = GetRoundedRect(x, y, w, h, r, Corners);
+		m_vQuadContainers[ContainerIndex].m_vQuads.reserve(Rect.m_NumFreeform + Rect.m_NumQuads);
 		if(Rect.m_NumFreeform > 0)
 			QuadContainerAddQuads(ContainerIndex, Rect.m_aFreeform, Rect.m_NumFreeform);
 		if(Rect.m_NumQuads > 0)
@@ -1516,6 +1517,7 @@ int CGraphics_Threaded::CreateQuadContainer(bool AutomaticUpload)
 		Index = m_FirstFreeQuadContainer;
 		m_FirstFreeQuadContainer = m_vQuadContainers[Index].m_FreeIndex;
 		m_vQuadContainers[Index].m_FreeIndex = Index;
+		m_vQuadContainers[Index].m_AutomaticUpload = AutomaticUpload;
 	}
 
 	return Index;
@@ -1551,6 +1553,7 @@ void CGraphics_Threaded::QuadContainerUpload(int ContainerIndex)
 				Info.m_Stride = sizeof(CCommandBuffer::SVertex);
 				Info.m_VertBufferBindingIndex = Container.m_QuadBufferObjectIndex;
 
+				Info.m_vAttributes.reserve(3);
 				Info.m_vAttributes.emplace_back();
 				SBufferContainerInfo::SAttribute *pAttr = &Info.m_vAttributes.back();
 				pAttr->m_DataTypeCount = 2;
